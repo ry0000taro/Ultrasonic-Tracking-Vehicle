@@ -506,10 +506,13 @@ static void Test_Lcd(void)
     Serial_Println("  State: FOLLOW (green / triangle)");
     Lcd_DrawState(LCD_STATE_FOLLOW);
     HAL_Delay(2000);
+    Serial_Println("  State: FOLLOW + OBSTACLE stop (green / triangle + wall + OBSTACLE)");
+    Lcd_DrawState(LCD_STATE_FOLLOW_OBSTACLE);
+    HAL_Delay(2000);
     Serial_Println("  State: ERROR (yellow / warning)");
     Lcd_DrawState(LCD_STATE_ERROR);
 
-    Serial_Println("[TEST 9] Done. Check: R,G,B fills, then STOP(red), FOLLOW(green), ERROR(yellow). Last one stays.");
+    Serial_Println("[TEST 9] Done. Check: R,G,B fills, then STOP(red), FOLLOW(green), FOLLOW+OBSTACLE(green, wall, OBSTACLE), ERROR(yellow). Last one stays.");
 }
 
 /* ============================================================
@@ -644,10 +647,10 @@ static void Test_PositionControl(void)
     float   dist[2] = { 0.0f, 0.0f };
     float   duty[2] = { 0.0f, 0.0f };
     uint32_t t_start = HAL_GetTick();
+    uint32_t t_next  = t_start;     /* 次の制御周期の時刻（締め切り） */
 
     while (!(done[0] && done[1]))
     {
-    uint32_t t_next  = t_start;     /* 次の制御周期の時刻（締め切り） */
         dist[0] = fabsf((float)Encoder1_Get() * MM_PER_COUNT_1);      /* 進んだ距離は常にプラス（マイナスならプラスに補正） */
         dist[1] = fabsf((float)Encoder2_Get() * MM_PER_COUNT_2);
 
@@ -690,10 +693,10 @@ static void Test_PositionControl(void)
                 if (key == 'q' || key == 'Q') { stopped = 1U; break; }
             }
         }
+        if (stopped) break;
     }
 
     Motor1_Set(0);
-        if (stopped) break;
     Motor2_Set(0);
     if (stopped) Serial_Println("\r\n  Stopped by user ('q').");
 
