@@ -647,6 +647,7 @@ static void Test_PositionControl(void)
 
     while (!(done[0] && done[1]))
     {
+    uint32_t t_next  = t_start;     /* 次の制御周期の時刻（締め切り） */
         dist[0] = fabsf((float)Encoder1_Get() * MM_PER_COUNT_1);      /* 進んだ距離は常にプラス（マイナスならプラスに補正） */
         dist[1] = fabsf((float)Encoder2_Get() * MM_PER_COUNT_2);
 
@@ -678,16 +679,21 @@ static void Test_PositionControl(void)
                  (unsigned long)target);
         Serial_Print(g_tx_buf);
 
-        /* 制御周期の待ちを兼ねて、'q' が押されたら途中でも止める */
-        char key = 0;
-        if (Serial_ReceiveChar(&key, POS_LOOP_MS) && (key == 'q' || key == 'Q'))
+        /* 次の周期の時刻（締め切り）まで待つ。待っている間に 'q' を確認する。
+         * 受信待ちの時間ではなく時刻で待つので、表示の送信時間や 'q' 以外の入力で周期がずれない */
+        t_next += POS_LOOP_MS;
+        while ((int32_t)(HAL_GetTick() - t_next) < 0)
         {
-            stopped = 1U;
-            break;
+            if (__HAL_UART_GET_FLAG(&huart2, UART_FLAG_RXNE))
+            {
+                char key = (char)(huart2.Instance->DR & 0xFFU);
+                if (key == 'q' || key == 'Q') { stopped = 1U; break; }
+            }
         }
     }
 
     Motor1_Set(0);
+        if (stopped) break;
     Motor2_Set(0);
     if (stopped) Serial_Println("\r\n  Stopped by user ('q').");
 
