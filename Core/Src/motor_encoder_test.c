@@ -22,6 +22,8 @@
 #include "ultrasonic.h"
 #include "position_controller.h"
 #include "speed_controller.h"
+#include "heading_controller.h"
+#include "target_estimator.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -49,7 +51,8 @@ extern TIM_HandleTypeDef htim14;    /* Motor1 IN2 (PA7)（CubeMX 生成） */
 #define MM_PER_COUNT_2     0.039f   /* TODO(#31): 同上（Encoder2）。左右別々に測る */
 #define POS_MOTOR1_SIGN   -1        /* Motor1 の出力の向き。+1 の duty で逆に進んだため -1（正の duty で前進するなら +1） */
 #define POS_MOTOR2_SIGN   -1        /* 同上（Motor2） */
-#define POS_KP             0.20f    /* 比例ゲイン [duty % / mm]（仮。偏差 100mm で duty 20%、250mm 以上で上限 50%） */
+#define POS_USE_ENC2       1        /* 1: Encoder2 で右輪の距離・速度を測る / 0: Encoder2 未接続の間、左（Encoder1）の値だけで左右とも制御する（右の距離・速度は左と同じ値を表示）。位置制御（Test 5）と速度制御（Test 6）で共通 */
+#define POS_KP             0.20f   /* 比例ゲイン [duty % / mm]（仮。偏差 100mm で duty 20%、250mm 以上で上限 50%） */
 #define POS_DEADBAND_MM    5.0f     /* 残り偏差がこれ以下で止める [mm] */
 #define POS_DUTY_MIN       20.0f    /* 走行中に出す最小 duty [%]（仮）。これ未満だと動き続けられず、目標の手前で止まる */
 #define POS_DUTY_MAX       50.0f    /* 位置制御テストで出す duty の上限 [%] */
@@ -59,9 +62,9 @@ extern TIM_HandleTypeDef htim14;    /* Motor1 IN2 (PA7)（CubeMX 生成） */
 #define POS_LOOP_MS        50U      /* 制御周期 [ms] */
 
 /* 速度制御テスト（Test 6, Issue #33）のパラメータ（MM_PER_COUNT_1/2 と POS_MOTOR1/2_SIGN は上と共通） */
-#define SPD_TARGET_MAX_MMPS 500     /* 入力できる目標速度の上限 [mm/s]（最大 0.5 m/s） */
+#define SPD_TARGET_MAX_MMPS 60      /* 入力できる目標速度の上限 [mm/s]。暫定：duty 90% で約 63 mm/s までしか出なかったため。MM_PER_COUNT を実測してから見直す（設計書は最大 0.5 m/s） */
 #define SPD_KP              0.05f   /* 比例ゲイン [duty % / (mm/s)]（仮） */
-#define SPD_KI              0.30f   /* 積分ゲイン [duty % / (mm/s·s)]（仮） */
+#define SPD_KI              1.00f   /* 積分ゲイン [duty % / (mm/s·s)]（仮）。0.30 では目標へ約 5 秒かかり遅かったため上げた */
 #define SPD_INTEG_MAX       90.0f   /* 積分項の上限 [duty %]（仮）。500 mm/s で走り続けるのに必要な duty（約 70〜80 %）を積分項が出せる大きさ */
 #define SPD_DUTY_MAX        90.0f   /* 速度制御テストで出す duty の上限 [%]。500 mm/s は無負荷で約 70 %、荷重で約 80 % 必要（設計書）。100 %まで使い切らず余裕を残す */
 #define SPD_ACCEL_MMPS2     300.0f  /* 目標速度の加速の制限 [mm/s^2]（0.3 m/s^2） */
@@ -71,7 +74,24 @@ extern TIM_HandleTypeDef htim14;    /* Motor1 IN2 (PA7)（CubeMX 生成） */
 #define SPD_KICK_MS         150U    /* 始動の強めの duty を出す時間 [ms] */
 #define SPD_BAND_RATIO      0.10f   /* 目標速度に「達した」とみなす範囲（目標の ±10 %） */
 #define SPD_HOLD_MS         4000U   /* 目標速度に達してから止めるまでの時間 [ms] */
-#define SPD_PRINT_MS        100U    /* 表示の間隔 [ms] */
+#define SPD_PRINT_MS        20U     /* 表示（CSV）の間隔 [ms]。1 行は約 30 文字で送信に約 3 ms かかるので、制御周期（10 ms）を超えない範囲で短くする */
+#define SPD_RAW_NUM         1000U   /* 生データ（毎周期の時刻・左のカウント・duty）の保存件数。10 ms 周期で 10 秒分 */
+
+typedef struct { uint32_t tick; int32_t cnt; uint8_t duty; } SpdRaw;
+static SpdRaw s_raw[SPD_RAW_NUM];   /* 速度制御中の生データ。停止後にまとめて出力する */
+
+/* 向き制御テスト（メニュー a）のパラメータ。速度制御（SPD_*）と MM_PER_COUNT_1/2・POS_MOTOR1/2_SIGN を共用する。
+ * 左 = Motor1 + Encoder1、右 = Motor2 + Encoder2（ENC-08：左右の対応は要確認）。
+ * 下の HEAD_* は TODO(SOFT-15)：すべて仮の値。実機で調整する。 */
+#define HEAD_DEAD_RAD       0.05f   /* 不感帯 [rad]（約 3°） */
+#define HEAD_K_THETA        50.0f   /* 向きの比例ゲイン [mm/s / rad]（θ = 0.3 rad で速度差 15 mm/s） */
+#define HEAD_DIFF_MAX       30.0f   /* 速度差の上限 [mm/s]（速度制御テストの上限 60 mm/s の半分） */
+#define HEAD_THETA_MAX      0.5f    /* 位置を推定できないときの θ [rad]（約 29°） */
+#define HEAD_INIT_Y_MM      100.0f  /* 位置推定の初期値 Y [mm]（追従距離） */
+#define HEAD_LOOP_MS        10U     /* 制御周期 [ms] */
+#define HEAD_US_PERIOD_MS   60U     /* 超音波を鳴らす間隔 [ms]（2個ずつの組を交互に） */
+#define HEAD_LOST_MS        500U    /* どのセンサも検出できない状態がこれだけ続いたら、目標速度を 0 にする [ms] */
+#define HEAD_PRINT_MS       50U     /* CSV を出す間隔 [ms] */
 
 static char g_tx_buf[256];
 
@@ -83,6 +103,7 @@ static void MotorEncoderTest_Init(void);
 static void Test_Motors_Encoders(void);
 static void Test_PositionControl(void);
 static void Test_SpeedControl(void);
+static void Test_HeadingControl(void);
 static void Test_Encoder_Monitor(void);
 static void Test_Buzzer(void);
 static void Test_Lcd(void);
@@ -130,8 +151,10 @@ void MotorEncoderTest_Run(void)
                 case '7': Test_Encoder_Monitor();   break;
                 case '8': Test_Buzzer();            break;
                 case '9': Test_Lcd();               break;
+                case 'a':
+                case 'A': Test_HeadingControl();    break;
                 default:
-                    Serial_Println("[!] Invalid input. Enter 1, 2, 3, 4, 5, 6, 7, 8 or 9.");
+                    Serial_Println("[!] Invalid input. Enter 1-9 or a.");
                     break;
             }
             Print_Menu();
@@ -193,6 +216,7 @@ static void Print_Menu(void)
     Serial_Println(" 7 : Encoder monitor (no motor, rotate by hand)");
     Serial_Println(" 8 : Buzzer test (PB10)");
     Serial_Println(" 9 : LCD test (color fill, then STOP / FOLLOW / ERROR)");
+    Serial_Println(" a : Heading control (ultrasonic -> theta -> left/right speed, Motor1 + Motor2)");
     Serial_Println("------------------------------------------------");
     Serial_Print  (" Enter number > ");
 }
@@ -656,6 +680,9 @@ static void Test_PositionControl(void)
     {
         dist[0] = fabsf((float)Encoder1_Get() * MM_PER_COUNT_1);      /* 進んだ距離は常にプラス（マイナスならプラスに補正） */
         dist[1] = fabsf((float)Encoder2_Get() * MM_PER_COUNT_2);
+#if !POS_USE_ENC2
+        dist[1] = dist[0];                                          /* Encoder2 未接続の間は、左の距離で右も同じように止める */
+#endif
 
         for (int i = 0; i < 2; i++)
         {
@@ -707,6 +734,9 @@ static void Test_PositionControl(void)
     HAL_Delay(500);
     dist[0] = fabsf((float)Encoder1_Get() * MM_PER_COUNT_1);
     dist[1] = fabsf((float)Encoder2_Get() * MM_PER_COUNT_2);
+#if !POS_USE_ENC2
+    dist[1] = dist[0];
+#endif
     snprintf(g_tx_buf, sizeof(g_tx_buf),
              "# Final  L = %ld mm (error %+ld)   R = %ld mm (error %+ld)\r\n",
              (long)dist[0], (long)dist[0] - (long)target,
@@ -775,6 +805,7 @@ static void Test_SpeedControl(void)
     uint32_t t_prev     = t_start;
     uint32_t t_next     = t_start;
     uint32_t t_print    = t_start;
+    uint32_t raw_n      = 0U;                    /* 生データを保存した件数 */
 
     /* 記録用 CSV（# で始まる行はコメント）。SPD_PRINT_MS ごとに 1 行出す */
     Serial_Println("# t_ms,target_mmps,ref_mmps,L_mmps,R_mmps,L_duty,R_duty");
@@ -818,6 +849,9 @@ static void Test_SpeedControl(void)
                 float d = (float)(cnt_hist[0][i] - cnt_hist[SPD_HIST_NUM - 1U][i]) * mm_per_count[i];
                 speed[i] = fabsf(d) / window_s;                         /* 速度は常にプラス（マイナスならプラスに補正） */
             }
+#if !POS_USE_ENC2
+            speed[1] = speed[0];                                        /* Encoder2 未接続の間は、左の速度で右も同じように制御する */
+#endif
         }
 
         /* 目標速度は、加速のみ SPD_ACCEL_MMPS2 に制限する */
@@ -854,6 +888,7 @@ static void Test_SpeedControl(void)
             {
                 out = SPD_KICK_DUTY;                                    /* 始動時だけ強めに出して、静止摩擦に勝つ */
                 SpeedCtrl_Reset(&ctrl[i]);
+                ctrl[i].integ = SPD_KICK_DUTY / SPD_KI;                 /* 積分項が始動 duty と同じ値から始まるようにする（PI へ切り替わる瞬間に duty が落ちて止まるのを防ぐ） */
             }
             else
             {
@@ -866,6 +901,14 @@ static void Test_SpeedControl(void)
         }
         Motor1_Set((int16_t)(motor_sign[0] * (int)(duty[0] + 0.5f)));
         Motor2_Set((int16_t)(motor_sign[1] * (int)(duty[1] + 0.5f)));
+
+        if (raw_n < SPD_RAW_NUM)                                        /* 毎周期の生データを RAM にためる（表示は停止後） */
+        {
+            s_raw[raw_n].tick = now;
+            s_raw[raw_n].cnt  = cnt[0];
+            s_raw[raw_n].duty = (uint8_t)(duty[0] + 0.5f);
+            raw_n++;
+        }
 
         if (now - t_print >= SPD_PRINT_MS)
         {
@@ -898,7 +941,244 @@ static void Test_SpeedControl(void)
     {
         Serial_Println("# The target speed was not reached.");
     }
+    /* 生データ（毎周期）。dt_ms = 前の周期との時刻差、dcnt = 前の周期とのカウント差（左）。落ち込みの原因調べ用 */
+    Serial_Println("# raw: t_ms,dt_ms,dcnt,duty");
+    for (uint32_t k = 1U; k < raw_n; k++)
+    {
+        snprintf(g_tx_buf, sizeof(g_tx_buf), "%lu,%lu,%ld,%u\r\n",
+                 (unsigned long)(s_raw[k].tick - t_start),
+                 (unsigned long)(s_raw[k].tick - s_raw[k - 1U].tick),
+                 (long)(s_raw[k].cnt - s_raw[k - 1U].cnt),
+                 (unsigned)s_raw[k].duty);
+        Serial_Print(g_tx_buf);
+    }
+
     Serial_Println("[TEST 6] Done. Check that the speed error is within +/-10%.");
+}
+
+/* ============================================================
+   Test a: Heading control（向き制御）
+   超音波 4 個 → 位置推定 (X, Y) → θ → 向き P 制御 → 左右の目標速度 → 左右別の速度 PI → Motor1 / Motor2。
+   'm' を選ぶとモータを回さず、θ と左右の目標速度だけ表示する（符号の確認用）。'q' で停止。
+   後退はしない：目標速度が負になる側は 0（その輪は止まり、片輪だけで旋回する。D-02）。
+   ============================================================ */
+static void Test_HeadingControl(void)
+{
+    Serial_Println("\r\n[TEST a] Heading control (4 ultrasonic sensors, Motor1 + Motor2, Encoder1 + Encoder2)");
+    Serial_Println("Put the target (board) in front of the sensors. theta > 0 : target on the RIGHT -> left wheel faster.");
+    Serial_Println("Enter = drive the motors / 'm' = monitor only (motors off) / 'q' = cancel.");
+
+    /* モード選択 */
+    uint8_t drive = 0U;
+    while (1)
+    {
+        char c = 0;
+        if (!Serial_ReceiveChar(&c, HAL_MAX_DELAY)) continue;
+        if (c == 'q' || c == 'Q') { Serial_Println("Cancelled."); return; }
+        if (c == 'm' || c == 'M') { drive = 0U; break; }
+        if (Serial_IsEnter(c))    { drive = 1U; break; }
+    }
+
+    uint32_t base = 0U;                          /* 前後の基準速度 [mm/s]。0 ならその場（片輪）旋回だけ */
+    if (drive)
+    {
+        snprintf(g_tx_buf, sizeof(g_tx_buf),
+                 "\r\nEnter base speed [mm/s] (0-%d) then Enter, 'q' to cancel. 0 = turn only.\r\nBase [mm/s] > ",
+                 SPD_TARGET_MAX_MMPS);
+        Serial_Print(g_tx_buf);
+        while (1)
+        {
+            if (!Serial_ReadNumber(&base)) { Serial_Println("\r\nCancelled."); return; }
+            if (base <= (uint32_t)SPD_TARGET_MAX_MMPS) break;
+            snprintf(g_tx_buf, sizeof(g_tx_buf), "\r\n[!] Out of range. Enter 0-%d.\r\nBase [mm/s] > ", SPD_TARGET_MAX_MMPS);
+            Serial_Print(g_tx_buf);
+        }
+        snprintf(g_tx_buf, sizeof(g_tx_buf), "\r\nBase = %lu mm/s. Press Enter to start, 'q' to cancel...\r\n", (unsigned long)base);
+        Serial_Print(g_tx_buf);
+        if (!Serial_WaitEnter()) { Serial_Println("Cancelled."); return; }
+    }
+    else
+    {
+        Serial_Println("\r\nMonitor only. Motors stay off. 'q' to stop.");
+    }
+
+    /* 超音波の準備と接続確認 */
+    Ultrasonic_Init();
+    uint8_t ok_mask = 0U;
+    int check = Ultrasonic_CheckConnection(&ok_mask);
+    snprintf(g_tx_buf, sizeof(g_tx_buf), "# ultrasonic check: result=%d ok_mask=0x%02X\r\n", check, ok_mask);
+    Serial_Print(g_tx_buf);
+    if (drive && check != 0)
+    {
+        Serial_Println("# [!] Some sensors do not respond. Aborted (motors were not started).");
+        return;
+    }
+
+    const HeadParam hp = { HEAD_DEAD_RAD, HEAD_K_THETA, HEAD_DIFF_MAX, HEAD_THETA_MAX };
+    const float mm_per_count[2] = { MM_PER_COUNT_1, MM_PER_COUNT_2 };
+    const int   motor_sign[2]   = { POS_MOTOR1_SIGN, POS_MOTOR2_SIGN };
+
+    SpeedCtrl ctrl[2];
+    SpeedCtrl_Init(&ctrl[0], SPD_KP, SPD_KI, SPD_INTEG_MAX);
+    SpeedCtrl_Init(&ctrl[1], SPD_KP, SPD_KI, SPD_INTEG_MAX);
+    TargetEst_Reset(HEAD_INIT_Y_MM);
+    Encoder1_Reset();
+    Encoder2_Reset();
+
+    int32_t  cnt_hist[SPD_HIST_NUM][2];
+    uint32_t tick_hist[SPD_HIST_NUM];
+    uint32_t hist_n = 0U;
+    float    speed[2]  = { 0.0f, 0.0f };         /* 現在速度 [mm/s] */
+    float    ref[2]    = { 0.0f, 0.0f };         /* 加速を制限した目標速度 [mm/s]（左右） */
+    float    duty[2]   = { 0.0f, 0.0f };
+    uint32_t kick_end[2] = { 0U, 0U };           /* この時刻まで始動の強めの duty を出す（0 = 出さない） */
+
+    UsResult us;
+    memset(&us, 0, sizeof(us));
+    for (int i = 0; i < US_SENSOR_NUM; i++) us.dist_mm[i] = -1.0f;
+    float    theta      = 0.0f;
+    HeadOut  tgt        = { 0.0f, 0.0f };        /* 向き制御の出力（負も含む） */
+    uint8_t  stopped    = 0U;
+    uint32_t t_start    = HAL_GetTick();
+    uint32_t t_prev     = t_start;
+    uint32_t t_next     = t_start;
+    uint32_t t_us       = t_start;               /* 次に超音波を鳴らす時刻 */
+    uint32_t t_print    = t_start;
+    uint32_t t_seen     = t_start;               /* 最後にどれかのセンサが検出した時刻 */
+    int      pair_id    = 0;
+
+    Serial_Println("# t_ms,d0,d1,d2,d3,est,X_mm,Y_mm,theta_x10deg,L_ref,R_ref,L_mmps,R_mmps,L_duty,R_duty  (d=-1: invalid)");
+
+    while (1)
+    {
+        t_next += HEAD_LOOP_MS;
+        while ((int32_t)(HAL_GetTick() - t_next) < 0)
+        {
+            if (__HAL_UART_GET_FLAG(&huart2, UART_FLAG_RXNE))
+            {
+                char key = (char)(huart2.Instance->DR & 0xFFU);
+                if (key == 'q' || key == 'Q') stopped = 1U;
+            }
+        }
+        if (stopped) break;
+
+        uint32_t now = HAL_GetTick();
+        float    dt  = (float)(now - t_prev) / 1000.0f;
+        t_prev = now;
+
+        /* 超音波：60ms ごとに組を交互に鳴らす */
+        if ((int32_t)(now - t_us) >= 0)
+        {
+            Ultrasonic_Trigger(pair_id);
+            pair_id = (pair_id + 1) % US_PAIR_NUM;
+            t_us += HEAD_US_PERIOD_MS;
+        }
+
+        /* 位置推定 → θ → 向き制御 */
+        float dist[US_SENSOR_NUM];
+        int   no_resp[US_SENSOR_NUM];
+        Ultrasonic_GetResult(dist, no_resp);
+        (void)TargetEst_Update(dist, no_resp, &us);
+        if (TargetEst_AnyValid(&us)) t_seen = now;
+        int detected = (now - t_seen) < HEAD_LOST_MS;      /* どれも検出できない状態が続いたら見失い */
+
+        Heading_Angle(&us, &hp, &theta);
+        Heading_Control(theta, (float)base, detected, &hp, &tgt);
+
+        /* 現在速度（Test 6 と同じ。窓の長さは SPD_HIST_NUM x 周期） */
+        int32_t cnt[2] = { Encoder1_Get(), Encoder2_Get() };
+        for (uint32_t i = SPD_HIST_NUM - 1U; i > 0U; i--)
+        {
+            cnt_hist[i][0] = cnt_hist[i - 1U][0];
+            cnt_hist[i][1] = cnt_hist[i - 1U][1];
+            tick_hist[i]   = tick_hist[i - 1U];
+        }
+        cnt_hist[0][0] = cnt[0];
+        cnt_hist[0][1] = cnt[1];
+        tick_hist[0]   = now;
+        if (hist_n < SPD_HIST_NUM) hist_n++;
+        if (hist_n >= SPD_HIST_NUM)
+        {
+            float window_s = (float)(tick_hist[0] - tick_hist[SPD_HIST_NUM - 1U]) / 1000.0f;
+            for (int i = 0; i < 2; i++)
+            {
+                float d = (float)(cnt_hist[0][i] - cnt_hist[SPD_HIST_NUM - 1U][i]) * mm_per_count[i];
+                speed[i] = fabsf(d) / window_s;
+            }
+#if !POS_USE_ENC2
+            speed[1] = speed[0];
+#endif
+        }
+
+        /* 左右それぞれ：目標速度（後退しないので 0 以上）→ 加速制限 → 速度 PI → duty */
+        const float tgt_lr[2] = { tgt.left, tgt.right };
+        for (int i = 0; i < 2; i++)
+        {
+            float t = tgt_lr[i];
+            if (t < 0.0f) t = 0.0f;
+            if (t > (float)SPD_TARGET_MAX_MMPS) t = (float)SPD_TARGET_MAX_MMPS;
+
+            float prev_ref = ref[i];
+            if (ref[i] < t)
+            {
+                ref[i] += SPD_ACCEL_MMPS2 * dt;
+                if (ref[i] > t) ref[i] = t;
+            }
+            else
+            {
+                ref[i] = t;                                   /* 減速は制限しない */
+            }
+
+            float out;
+            if (!drive || ref[i] <= 0.0f)
+            {
+                out = 0.0f;                                   /* 目標 0：出力 0（積分も捨てる） */
+                SpeedCtrl_Reset(&ctrl[i]);
+                kick_end[i] = 0U;
+            }
+            else
+            {
+                if (prev_ref <= 0.0f) kick_end[i] = now + SPD_KICK_MS;   /* 止まっていた輪が動き出すとき、始動の強めの duty */
+                if (kick_end[i] != 0U && (int32_t)(now - kick_end[i]) < 0)
+                {
+                    out = SPD_KICK_DUTY;
+                    SpeedCtrl_Reset(&ctrl[i]);
+                    ctrl[i].integ = SPD_KICK_DUTY / SPD_KI;   /* PI へ切り替わる瞬間に duty が落ちないようにする */
+                }
+                else
+                {
+                    out = SpeedCtrl_Update(&ctrl[i], ref[i] - speed[i], dt);
+                }
+            }
+            if (out < 0.0f)         out = 0.0f;               /* 後退はしない */
+            if (out > SPD_DUTY_MAX) out = SPD_DUTY_MAX;
+            duty[i] = out;
+        }
+        if (drive)
+        {
+            Motor1_Set((int16_t)(motor_sign[0] * (int)(duty[0] + 0.5f)));
+            Motor2_Set((int16_t)(motor_sign[1] * (int)(duty[1] + 0.5f)));
+        }
+
+        if (now - t_print >= HEAD_PRINT_MS)
+        {
+            t_print = now;
+            snprintf(g_tx_buf, sizeof(g_tx_buf),
+                     "%lu,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",
+                     (unsigned long)(now - t_start),
+                     (int)us.dist_mm[0], (int)us.dist_mm[1], (int)us.dist_mm[2], (int)us.dist_mm[3],
+                     us.estimated, (int)us.x_mm, (int)us.y_mm,
+                     (int)(theta * (180.0f / 3.14159265f) * 10.0f),
+                     (int)tgt.left, (int)tgt.right, (int)speed[0], (int)speed[1],
+                     (int)(duty[0] + 0.5f), (int)(duty[1] + 0.5f));
+            Serial_Print(g_tx_buf);
+        }
+    }
+
+    Motor1_Set(0);
+    Motor2_Set(0);
+    Serial_Println("# Stopped by user ('q').");
+    Serial_Println("[TEST a] Done. Check that theta > 0 (target on the right) makes the left wheel faster.");
 }
 
 /* ============================================================
