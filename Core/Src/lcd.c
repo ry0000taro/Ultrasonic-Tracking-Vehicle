@@ -126,20 +126,25 @@ void Lcd_FillScreen(uint16_t color)
   lcd_cs(1);
 }
 
-/* ---- 状態表示（停止中 / 追従中 / エラー）----
+/* ---- 状態表示（停止中 / 追従中 / 追従中の障害物停止 / エラー）----
  * 日本語フォントを持っていないため、文字は 5x7 の英字（STOP / FOLLOW / ERROR）を拡大して描く。
  * 色 + 図形 + 英字で状態を区別する。
  *   STOP   : 赤の背景 + 白い四角     （停止中）
  *   FOLLOW : 緑の背景 + 白い右向き三角（追従中）
  *   ERROR  : 黄の背景 + 黒い三角と「!」（エラー）
+ *   FOLLOW_OBSTACLE : 追従中と同じ緑の背景・三角・"FOLLOW" に、白い縦棒（前方の壁）と "OBSTACLE" を足す
  */
 #define TEXT_SCALE   6          /* 5x7 を 6 倍 → 1 文字 30x42 px、字間 6 px */
 #define TEXT_TOP     170        /* 文字の上端 y（高さ 42 px → 下端 212。画面の高さは 240） */
-#define TEXT_CELL    (6 * TEXT_SCALE)
+#define SUB_TEXT_SCALE 3        /* 障害物停止の補助文字 "OBSTACLE"。1 文字 15x21 px、字間 3 px */
+#define SUB_TEXT_TOP   216      /* 補助文字の上端 y（高さ 21 px → 下端 237。主文字の下端 212 の下） */
 
 /* 5x7 フォント（列ごとのビット。bit0 が上）。使う文字だけ持つ */
 static const uint8_t *glyph(char ch)
 {
+  static const uint8_t A[5] = {0x7E,0x09,0x09,0x09,0x7E};
+  static const uint8_t B[5] = {0x7F,0x49,0x49,0x49,0x36};
+  static const uint8_t C[5] = {0x3E,0x41,0x41,0x41,0x22};
   static const uint8_t E[5] = {0x7F,0x49,0x49,0x49,0x41};
   static const uint8_t F[5] = {0x7F,0x09,0x09,0x09,0x01};
   static const uint8_t L[5] = {0x7F,0x40,0x40,0x40,0x40};
@@ -150,6 +155,7 @@ static const uint8_t *glyph(char ch)
   static const uint8_t T[5] = {0x01,0x01,0x7F,0x01,0x01};
   static const uint8_t W[5] = {0x3F,0x40,0x38,0x40,0x3F};
   switch (ch) {
+    case 'A': return A;  case 'B': return B;  case 'C': return C;
     case 'E': return E;  case 'F': return F;  case 'L': return L;
     case 'O': return O;  case 'P': return P;  case 'R': return R;
     case 'S': return S;  case 'T': return T;  case 'W': return W;
@@ -157,18 +163,19 @@ static const uint8_t *glyph(char ch)
   }
 }
 
-/* (x, y) が文字 text の「点灯」ピクセルなら 1 */
-static int text_on(const char *text, int x, int y)
+/* (x, y) が文字 text の「点灯」ピクセルなら 1。top = 文字の上端 y、scale = 5x7 の拡大率 */
+static int text_on(const char *text, int x, int y, int top, int scale)
 {
-  int n = (int)strlen(text);
-  int width = n * TEXT_CELL - TEXT_SCALE;
-  int x0 = ((int)LCD_WIDTH - width) / 2;
-  if (y < TEXT_TOP || y >= TEXT_TOP + 7 * TEXT_SCALE || x < x0 || x >= x0 + width) {
+  int cell  = 6 * scale;
+  int n     = (int)strlen(text);
+  int width = n * cell - scale;
+  int x0    = ((int)LCD_WIDTH - width) / 2;
+  if (y < top || y >= top + 7 * scale || x < x0 || x >= x0 + width) {
     return 0;
   }
-  int i   = (x - x0) / TEXT_CELL;
-  int col = ((x - x0) % TEXT_CELL) / TEXT_SCALE;      /* 0..5（5 は字間） */
-  int row = (y - TEXT_TOP) / TEXT_SCALE;              /* 0..6 */
+  int i   = (x - x0) / cell;
+  int col = ((x - x0) % cell) / scale;      /* 0..5（5 は字間） */
+  int row = (y - top) / scale;              /* 0..6 */
   const uint8_t *g = glyph(text[i]);
   if (g == NULL || col > 4) {
     return 0;
@@ -185,12 +192,17 @@ static uint16_t state_pixel(LcdState s, int x, int y)
 
   switch (s) {
   case LCD_STATE_STOP:
-    if (text_on("STOP", x, y))    return LCD_WHITE;
+    if (text_on("STOP", x, y, TEXT_TOP, TEXT_SCALE))    return LCD_WHITE;
     if (adx <= 40 && ady <= 40)   return LCD_WHITE;               /* 白い四角 */
     return LCD_RGB(200, 0, 0);
 
   case LCD_STATE_FOLLOW:
-    if (text_on("FOLLOW", x, y))  return LCD_WHITE;
+  case LCD_STATE_FOLLOW_OBSTACLE:
+    if (text_on("FOLLOW", x, y, TEXT_TOP, TEXT_SCALE))  return LCD_WHITE;
+    if (s == LCD_STATE_FOLLOW_OBSTACLE) {                         /* 障害物停止: 前方の壁と補助文字を足す（背景は緑のまま） */
+      if (text_on("OBSTACLE", x, y, SUB_TEXT_TOP, SUB_TEXT_SCALE))  return LCD_WHITE;
+      if (x >= cx + 52 && x <= cx + 60 && ady <= 40)              return LCD_WHITE;   /* 白い縦棒（壁） */
+    }
     if (x >= cx - 40 && x <= cx + 40) {                           /* 白い右向き三角 */
       int h = (cx + 40 - x) * 50 / 80;
       if (ady <= h)               return LCD_WHITE;
@@ -200,7 +212,7 @@ static uint16_t state_pixel(LcdState s, int x, int y)
   case LCD_STATE_ERROR:
   default: {
     const uint16_t yellow = LCD_RGB(255, 200, 0);
-    if (text_on("ERROR", x, y))   return LCD_BLACK;
+    if (text_on("ERROR", x, y, TEXT_TOP, TEXT_SCALE))   return LCD_BLACK;
     if (y >= cy - 50 && y <= cy + 50 && adx <= (y - (cy - 50)) * 55 / 100) {  /* 黒い三角 */
       if (adx <= 6 && y >= cy - 15 && y <= cy + 25)  return yellow;   /* 「!」の棒 */
       if (adx <= 7 && y >= cy + 32 && y <= cy + 42)  return yellow;   /* 「!」の点 */
