@@ -649,6 +649,9 @@ static void Test_PositionControl(void)
     uint32_t t_start = HAL_GetTick();
     uint32_t t_next  = t_start;     /* 次の制御周期の時刻（締め切り） */
 
+    /* 記録用 CSV（# で始まる行はコメント）。制御周期ごとに 1 行出す */
+    Serial_Println("# t_ms,target_mm,L_mm,R_mm,L_duty,R_duty");
+
     while (!(done[0] && done[1]))
     {
         dist[0] = fabsf((float)Encoder1_Get() * MM_PER_COUNT_1);      /* 進んだ距離は常にプラス（マイナスならプラスに補正） */
@@ -677,9 +680,9 @@ static void Test_PositionControl(void)
         Motor2_Set((int16_t)(POS_MOTOR2_SIGN * (int)(duty[1] + 0.5f)));
 
         snprintf(g_tx_buf, sizeof(g_tx_buf),
-                 "\r  L: %5ld mm (duty %2d%%)   R: %5ld mm (duty %2d%%)   target %lu mm   ",
-                 (long)dist[0], (int)(duty[0] + 0.5f), (long)dist[1], (int)(duty[1] + 0.5f),
-                 (unsigned long)target);
+                 "%lu,%lu,%ld,%ld,%d,%d\r\n",
+                 (unsigned long)(HAL_GetTick() - t_start), (unsigned long)target,
+                 (long)dist[0], (long)dist[1], (int)(duty[0] + 0.5f), (int)(duty[1] + 0.5f));
         Serial_Print(g_tx_buf);
 
         /* 次の周期の時刻（締め切り）まで待つ。待っている間に 'q' を確認する。
@@ -698,14 +701,14 @@ static void Test_PositionControl(void)
 
     Motor1_Set(0);
     Motor2_Set(0);
-    if (stopped) Serial_Println("\r\n  Stopped by user ('q').");
+    if (stopped) Serial_Println("# Stopped by user ('q').");
 
     /* 止まった後、惰性で動いた分まで含めて最終距離を測る */
     HAL_Delay(500);
     dist[0] = fabsf((float)Encoder1_Get() * MM_PER_COUNT_1);
     dist[1] = fabsf((float)Encoder2_Get() * MM_PER_COUNT_2);
     snprintf(g_tx_buf, sizeof(g_tx_buf),
-             "\r\n  Final  L = %ld mm (error %+ld)   R = %ld mm (error %+ld)\r\n",
+             "# Final  L = %ld mm (error %+ld)   R = %ld mm (error %+ld)\r\n",
              (long)dist[0], (long)dist[0] - (long)target,
              (long)dist[1], (long)dist[1] - (long)target);
     Serial_Print(g_tx_buf);
@@ -773,6 +776,9 @@ static void Test_SpeedControl(void)
     uint32_t t_next     = t_start;
     uint32_t t_print    = t_start;
 
+    /* 記録用 CSV（# で始まる行はコメント）。SPD_PRINT_MS ごとに 1 行出す */
+    Serial_Println("# t_ms,target_mmps,ref_mmps,L_mmps,R_mmps,L_duty,R_duty");
+
     while (1)
     {
         /* 周期を待つ。待っている間に 'q' を確認する */
@@ -828,7 +834,7 @@ static void Test_SpeedControl(void)
         {
             reached   = 1U;
             t_reached = now;
-            Serial_Println("\r\n  -- Reached the target speed. Holding... --");
+            Serial_Println("# Reached the target speed. Holding...");
         }
         if (reached)
         {
@@ -865,8 +871,9 @@ static void Test_SpeedControl(void)
         {
             t_print = now;
             snprintf(g_tx_buf, sizeof(g_tx_buf),
-                     "\r  ref %3ld  L %4ld (%2d%%)  R %4ld (%2d%%) mm/s   ",
-                     (long)ref, (long)speed[0], (int)(duty[0] + 0.5f), (long)speed[1], (int)(duty[1] + 0.5f));
+                     "%lu,%lu,%ld,%ld,%ld,%d,%d\r\n",
+                     (unsigned long)(now - t_start), (unsigned long)target, (long)ref,
+                     (long)speed[0], (long)speed[1], (int)(duty[0] + 0.5f), (int)(duty[1] + 0.5f));
             Serial_Print(g_tx_buf);
         }
     }
@@ -874,14 +881,14 @@ static void Test_SpeedControl(void)
     Motor1_Set(0);
     Motor2_Set(0);
 
-    if (stopped) Serial_Println("\r\n  Stopped by user ('q').");
-    else         Serial_Println("\r\n  Stopped (hold time elapsed).");
+    if (stopped) Serial_Println("# Stopped by user ('q').");
+    else         Serial_Println("# Stopped (hold time elapsed).");
 
     if (sum_n > 0U)
     {
         float avg[2] = { sum_speed[0] / (float)sum_n, sum_speed[1] / (float)sum_n };
         snprintf(g_tx_buf, sizeof(g_tx_buf),
-                 "  Average after reaching:  L = %ld mm/s (%+ld%%)   R = %ld mm/s (%+ld%%)   target %lu mm/s\r\n",
+                 "# Average after reaching:  L = %ld mm/s (%+ld%%)   R = %ld mm/s (%+ld%%)   target %lu mm/s\r\n",
                  (long)avg[0], (long)((avg[0] - (float)target) * 100.0f / (float)target),
                  (long)avg[1], (long)((avg[1] - (float)target) * 100.0f / (float)target),
                  (unsigned long)target);
@@ -889,7 +896,7 @@ static void Test_SpeedControl(void)
     }
     else
     {
-        Serial_Println("  The target speed was not reached.");
+        Serial_Println("# The target speed was not reached.");
     }
     Serial_Println("[TEST 6] Done. Check that the speed error is within +/-10%.");
 }
