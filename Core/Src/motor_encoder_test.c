@@ -313,7 +313,7 @@ static void Test_DistanceProcess(void)
         float    dist[US_SENSOR_NUM];
         int      no_resp[US_SENSOR_NUM];
         UsResult res;
-        if (DistanceAcq_Get(dist, no_resp, &res) != 0) continue;
+        DistanceAcq_Get(dist, no_resp, &res);   /* Task が 1 を返した直後なのでデータは必ずある */
 
         Serial_Print("\r ");
         for (int i = 0; i < US_SENSOR_NUM; i++)

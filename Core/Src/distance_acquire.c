@@ -31,24 +31,14 @@ int DistanceAcq_Task(void)
     if ((uint32_t)(now - s_last_ms) < DISTANCE_ACQ_PERIOD_MS) {
         return 0;
     }
-    s_last_ms = now;
+    s_last_ms = now;   /* now で更新: 呼び出しが遅れても追いつき発火はしない（センサ間隔を保つため） */
 
     int updated = 0;
 
     /* 1) 前回の発火（60ms 前）の結果を読み、距離データ処理にかける */
     if (s_triggered) {
-        float dist[US_SENSOR_NUM];
-        int   no_resp[US_SENSOR_NUM];
-        UsResult res;
-
-        Ultrasonic_GetResult(dist, no_resp);
-        Distance_Process(dist, &res);   /* 位置を推定できなくても他の値は更新される */
-
-        for (int i = 0; i < US_SENSOR_NUM; i++) {
-            s_dist[i]    = dist[i];
-            s_no_resp[i] = no_resp[i];
-        }
-        s_res   = res;
+        Ultrasonic_GetResult(s_dist, s_no_resp);
+        Distance_Process(s_dist, &s_res);   /* 位置を推定できなくても他の値は更新される */
         s_valid = 1;
         updated = 1;
     }
@@ -66,14 +56,10 @@ int DistanceAcq_Get(float dist_mm[US_SENSOR_NUM], int no_resp[US_SENSOR_NUM], Us
     if (!s_valid) {
         return -1;
     }
-    if (dist_mm) {
-        for (int i = 0; i < US_SENSOR_NUM; i++) dist_mm[i] = s_dist[i];
+    for (int i = 0; i < US_SENSOR_NUM; i++) {
+        dist_mm[i] = s_dist[i];
+        no_resp[i] = s_no_resp[i];
     }
-    if (no_resp) {
-        for (int i = 0; i < US_SENSOR_NUM; i++) no_resp[i] = s_no_resp[i];
-    }
-    if (res) {
-        *res = s_res;
-    }
+    *res = s_res;
     return 0;
 }

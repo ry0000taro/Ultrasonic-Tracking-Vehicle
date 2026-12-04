@@ -26,7 +26,7 @@ extern "C" {
 #define DISTANCE_ACQ_PERIOD_MS  60U
 
 /** 取得を初期化する（Ultrasonic_Init を呼ぶ）。周期処理を始める前に1回呼ぶ。
- *  Ultrasonic_CheckConnection を使うときは、その後（周期取得の前）に DistanceAcq_Init を呼んでよい。 */
+ *  Ultrasonic_CheckConnection を使うときは、DistanceAcq_Init の後に呼ぶ（Init が超音波ドライバを初期化するため）。 */
 void DistanceAcq_Init(void);
 
 /** 周期処理。メインループなどから頻繁に呼ぶ（待たずにすぐ戻る）。
@@ -35,7 +35,7 @@ void DistanceAcq_Init(void);
 int DistanceAcq_Task(void);
 
 /** 最新の距離[mm]・応答なしフラグ(1:応答なし)・距離データ処理の結果を返す。
- *  いずれも NULL 可。データがまだ一度もできていないときは -1（出力は変更しない）、できていれば 0。 */
+ *  3つとも非 NULL を渡すこと。データがまだ一度もできていないときは -1（出力は変更しない）、できていれば 0。 */
 int DistanceAcq_Get(float dist_mm[US_SENSOR_NUM], int no_resp[US_SENSOR_NUM], UsResult *res);
 
 #ifdef __cplusplus
