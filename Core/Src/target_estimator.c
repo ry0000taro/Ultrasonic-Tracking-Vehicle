@@ -5,6 +5,7 @@
   ******************************************************************************
   */
 #include "target_estimator.h"
+#include "config.h"
 #include <math.h>
 #include <stddef.h>
 
@@ -44,11 +45,11 @@ int TargetEst_Update(const float dist_mm[US_SENSOR_NUM], const int no_resp[US_SE
     out->y_mm = 0.0f;
     out->estimated = 0;
 
-    /* 有効なセンサを選ぶ（応答あり、かつ 20〜TE_DETECT_MAX_MM） */
+    /* 有効なセンサを選ぶ（応答あり、かつ 20〜CFG_DETECT_MAX_MM） */
     for (int i = 0; i < US_SENSOR_NUM; i++)
     {
         float d = dist_mm[i];
-        int ok = (!no_resp[i]) && (d >= US_RANGE_MIN_MM) && (d <= TE_DETECT_MAX_MM);
+        int ok = (!no_resp[i]) && (d >= US_RANGE_MIN_MM) && (d <= CFG_DETECT_MAX_MM);
         out->dist_mm[i] = ok ? d : -1.0f;
     }
 

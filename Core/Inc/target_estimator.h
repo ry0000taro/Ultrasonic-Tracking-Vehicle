@@ -19,10 +19,6 @@ extern "C" {
 #endif
 
 #include "ultrasonic.h"
-#include "config.h"
-
-/* 対象を検出したとみなす距離の上限 [mm]（見失い判定 300mm と同じ） */
-#define TE_DETECT_MAX_MM    CFG_DETECT_MAX_MM
 
 /* 位置推定の結果（Notion の UsResult） */
 typedef struct
@@ -37,7 +33,7 @@ typedef struct
 void TargetEst_Reset(float init_y_mm);
 
 /** 距離から対象の位置を推定する。
- *  有効（応答あり、かつ 20〜TE_DETECT_MAX_MM）なセンサを数え、近い方から2個を使う。
+ *  有効（応答あり、かつ 20〜CFG_DETECT_MAX_MM（config.h））なセンサを数え、近い方から2個を使う。
  *  0:推定成功 / -1:推定不可（有効が2個未満、収束しない、など。out->estimated=0） / -2:引数がNULL */
 int TargetEst_Update(const float dist_mm[US_SENSOR_NUM], const int no_resp[US_SENSOR_NUM], UsResult *out);
 
