@@ -28,6 +28,8 @@
 #define CFG_OBSTACLE_RESUME_MM  50.0f   /* 障害物停止の解除：これを超えたら解除（D-15） */
 #define CFG_DETECT_MAX_MM       300.0f  /* 対象を検出したとみなす距離の上限。見失い判定にも使う（US-03） */
 #define CFG_LOST_TIME_MS        1000U   /* 4個とも検出できない状態がこれだけ続いたら停止（R42、SOFT-06） */
+#define CFG_OBSTACLE_SLOPE      5.0f    /* 障害物の速度上限の傾き [mm/s / mm]（= 1/s）。上限 = 傾き × (距離 − 停止距離)（SOFT-05） */
+#define FOLLOW_KP               0.5f    /* 追従の位置Pゲイン [mm/s / mm]（仮。Issue #48 で実機調整）。偏差 100mm（距離 200mm）で 50 mm/s */
 
 /* 周期（Notion「関数一覧」7章。SOFT-13 で実行コンテキストを決めるまでは、メインループで回す） */
 #define CFG_STATE_LOOP_MS       10U     /* 状態管理・見失い・障害物の判定・ブザーの周期 [ms] */

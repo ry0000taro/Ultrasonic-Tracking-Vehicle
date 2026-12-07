@@ -25,6 +25,7 @@
 #include "config.h"
 #include "state_manager.h"
 #include "notify.h"
+#include "follow_controller.h"
 #include "heading_controller.h"
 #include "target_estimator.h"
 #include <stdio.h>
@@ -65,6 +66,7 @@ static void Test_PositionControl(void);
 static void Test_SpeedControl(void);
 static void Test_HeadingControl(void);
 static void Test_StateManagement(void);
+static void Test_FollowControl(void);
 static void Test_Encoder_Monitor(void);
 static void Test_Buzzer(void);
 static void Test_Lcd(void);
@@ -116,8 +118,10 @@ void MotorEncoderTest_Run(void)
                 case 'A': Test_HeadingControl();    break;
                 case 'b':
                 case 'B': Test_StateManagement();   break;
+                case 'c':
+                case 'C': Test_FollowControl();     break;
                 default:
-                    Serial_Println("[!] Invalid input. Enter 1-9, a or b.");
+                    Serial_Println("[!] Invalid input. Enter 1-9, a, b or c.");
                     break;
             }
             Print_Menu();
@@ -181,6 +185,7 @@ static void Print_Menu(void)
     Serial_Println(" 9 : LCD test (color fill, then STOP / FOLLOW / OBSTACLE / LOST / ESTOP)");
     Serial_Println(" a : Heading control (ultrasonic -> theta -> left/right speed, Motor1 + Motor2)");
     Serial_Println(" b : State management (ultrasonic + motor power switch -> LCD + buzzer, motors OFF)");
+    Serial_Println(" c : Follow control (ultrasonic -> position P -> heading -> speed PI, Motor1 + Motor2)");
     Serial_Println("------------------------------------------------");
     Serial_Print  (" Enter number > ");
 }
@@ -612,6 +617,246 @@ static void Test_StateManagement(void)
     EmergencyStop_Enable(0U);
     EmergencyStop_Clear();
     Serial_Println("[TEST b] Done.");
+}
+
+/* ============================================================
+   Test c: 追従制御（Issue #48）。モータが回る。
+   超音波 4 個 → 位置推定 → 位置P（追従距離 100mm を保つ目標速度 v*）→ 向き制御（左右に分ける）
+   → 加速制限 → 左右それぞれの速度PI → モータ。状態管理（Test b と同じ）に従って動作・停止する。
+   開始はモータ電源の OFF→ON。モータ電源 OFF、見失い（1秒）、障害物（内側 40mm 以下）、'q' で止まる。
+   走行中は液晶を出さない（描画の約 0.12 秒、制御が止まるため。SOFT-13 の整理後に連動させる）。ブザーは鳴らす。
+   ============================================================ */
+static void Test_FollowControl(void)
+{
+    Serial_Println("\r\n[TEST c] Follow control (ultrasonic x4, Motor1 + Motor2, Encoder1 + Encoder2)");
+    Serial_Println("!! The motors run. Lift the wheels off the ground for the first run. 'q' or motor power OFF stops.");
+    Serial_Println("Start: the motor power switch OFF->ON (starting with the power already ON does not start).");
+    Serial_Println("Put the target (board) 100-300mm in front: the cart keeps about 100mm. Nothing for 1 s -> STOP(LOST).");
+    Serial_Println("Enter = drive the motors / 'm' = monitor only (motors off) / 'q' = cancel.");
+
+    uint8_t drive = 0U;
+    while (1)
+    {
+        char c = 0;
+        if (!Serial_ReceiveChar(&c, HAL_MAX_DELAY)) continue;
+        if (c == 'q' || c == 'Q') { Serial_Println("Cancelled."); return; }
+        if (c == 'm' || c == 'M') { drive = 0U; break; }
+        if (Serial_IsEnter(c))    { drive = 1U; break; }
+    }
+
+    Motor1_Set(0);
+    Motor2_Set(0);
+
+    Ultrasonic_Init();
+    uint8_t ok_mask = 0U;
+    int check = Ultrasonic_CheckConnection(&ok_mask);
+    snprintf(g_tx_buf, sizeof(g_tx_buf), "# ultrasonic check: result=%d ok_mask=0x%02X\r\n", check, ok_mask);
+    Serial_Print(g_tx_buf);
+    if (drive && check != 0)
+    {
+        Serial_Println("# [!] Some sensors do not respond. Aborted (motors were not started).");
+        return;
+    }
+
+    const HeadParam   hp = { HEAD_DEAD_RAD, HEAD_K_THETA, HEAD_DIFF_MAX, HEAD_THETA_MAX };
+    const FollowParam fp = { CFG_FOLLOW_DIST_MM, CFG_FOLLOW_DEADBAND_MM, FOLLOW_KP, CFG_SPEED_MAX_MMPS };
+    const float mm_per_count[2] = { MM_PER_COUNT_1, MM_PER_COUNT_2 };
+    const int   motor_sign[2]   = { POS_MOTOR1_SIGN, POS_MOTOR2_SIGN };
+
+    SpeedCtrl ctrl[2];
+    SpeedCtrl_Init(&ctrl[0], SPD_KP, SPD_KI, SPD_INTEG_MAX);
+    SpeedCtrl_Init(&ctrl[1], SPD_KP, SPD_KI, SPD_INTEG_MAX);
+    TargetEst_Reset(HEAD_INIT_Y_MM);
+    Encoder1_Reset();
+    Encoder2_Reset();
+    Notify_Init();
+    EmergencyStop_Clear();
+    EmergencyStop_Enable(1U);           /* モータ電源 OFF で、モータの出力を 0 にしてラッチする */
+
+    int32_t  cnt_hist[SPD_HIST_NUM][2];
+    uint32_t tick_hist[SPD_HIST_NUM];
+    uint32_t hist_n = 0U;
+    float    speed[2]    = { 0.0f, 0.0f };       /* 現在速度 [mm/s] */
+    float    ref[2]      = { 0.0f, 0.0f };       /* 加速を制限した目標速度 [mm/s]（左右） */
+    float    duty[2]     = { 0.0f, 0.0f };
+    uint32_t kick_end[2] = { 0U, 0U };           /* この時刻まで始動の強めの duty を出す（0 = 出さない） */
+
+    UsResult  us;
+    memset(&us, 0, sizeof(us));
+    for (int i = 0; i < US_SENSOR_NUM; i++) us.dist_mm[i] = -1.0f;
+    StateIn   in;
+    StateOut  st;
+    FollowOut fo = { 0.0f, 0U };
+    HeadOut   tgt = { 0.0f, 0.0f };
+    float     theta = 0.0f;
+    memset(&in, 0, sizeof(in));
+    memset(&st, 0, sizeof(st));
+
+    uint32_t t_start = HAL_GetTick();
+    uint32_t t_prev  = t_start;
+    uint32_t t_next  = t_start;
+    uint32_t t_us    = t_start;
+    uint32_t t_print = t_start;
+    int      pair_id = 0;
+    uint8_t  stopped = 0U;
+    State    prev_state = STATE_STOP;
+    int      last_mode  = -1;
+
+    State_Init(EmergencyStop_PowerOn(), t_start);
+    Serial_Println(drive ? "# DRIVE mode. Waiting for the motor power OFF->ON to start."
+                         : "# MONITOR mode (motors off).");
+    Serial_Println("# t_ms,mode,d0,d1,d2,d3,est,Y_mm,theta_x10deg,vlim,v_ref,L_ref,R_ref,L_mmps,R_mmps,L_duty,R_duty  (mode: 0 STOP 1 FOLLOW 2 OBSTACLE 3 LOST 4 ESTOP)");
+
+    while (1)
+    {
+        t_next += CFG_STATE_LOOP_MS;
+        while ((int32_t)(HAL_GetTick() - t_next) < 0)
+        {
+            if (__HAL_UART_GET_FLAG(&huart2, UART_FLAG_RXNE))
+            {
+                char key = (char)(huart2.Instance->DR & 0xFFU);
+                if (key == 'q' || key == 'Q') stopped = 1U;
+            }
+        }
+        if (stopped) break;
+
+        uint32_t now = HAL_GetTick();
+        float    dt  = (float)(now - t_prev) / 1000.0f;
+        t_prev = now;
+
+        /* 超音波：60ms ごとに組を交互に鳴らす */
+        if ((int32_t)(now - t_us) >= 0)
+        {
+            Ultrasonic_Trigger(pair_id);
+            pair_id = (pair_id + 1) % US_PAIR_NUM;
+            t_us += HEAD_US_PERIOD_MS;
+        }
+
+        /* 距離 → 位置推定、状態管理 */
+        float dist[US_SENSOR_NUM];
+        int   no_resp[US_SENSOR_NUM];
+        Ultrasonic_GetResult(dist, no_resp);
+        (void)TargetEst_Update(dist, no_resp, &us);
+
+        in.power_on = EmergencyStop_PowerOn();
+        in.now_ms   = now;
+        for (int i = 0; i < US_SENSOR_NUM; i++) { in.dist_mm[i] = dist[i]; in.no_resp[i] = no_resp[i]; }
+        State_Update(&in, &st);
+        if (prev_state == STATE_STOP && st.state == STATE_FOLLOW) EmergencyStop_Clear();   /* 追従の開始で、ラッチを解除する */
+        prev_state = st.state;
+        Notify_Buzzer(st.display_mode, now);
+
+        /* 動かしてよいのは、DRIVE モードで、追従中で、障害物停止でなく、緊急停止中でないときだけ */
+        uint8_t run = (drive && st.state == STATE_FOLLOW && st.enable && !EmergencyStop_IsActive()) ? 1U : 0U;
+
+        /* 位置P → 目標速度 v*（障害物の速度上限つき）→ 向き制御で左右に分ける */
+        float vlim = Follow_SpeedLimit(dist, no_resp);
+        (void)Follow_Control(&us, run, vlim, &fp, &fo);
+        Heading_Angle(&us, &hp, &theta);
+        Heading_Control(theta, fo.v_ref, run, &hp, &tgt);
+
+        /* 現在速度（Test 6 と同じ。窓の長さは SPD_HIST_NUM x 周期） */
+        int32_t cnt[2] = { Encoder1_Get(), Encoder2_Get() };
+        for (uint32_t i = SPD_HIST_NUM - 1U; i > 0U; i--)
+        {
+            cnt_hist[i][0] = cnt_hist[i - 1U][0];
+            cnt_hist[i][1] = cnt_hist[i - 1U][1];
+            tick_hist[i]   = tick_hist[i - 1U];
+        }
+        cnt_hist[0][0] = cnt[0];
+        cnt_hist[0][1] = cnt[1];
+        tick_hist[0]   = now;
+        if (hist_n < SPD_HIST_NUM) hist_n++;
+        if (hist_n >= SPD_HIST_NUM)
+        {
+            float window_s = (float)(tick_hist[0] - tick_hist[SPD_HIST_NUM - 1U]) / 1000.0f;
+            for (int i = 0; i < 2; i++)
+            {
+                float d = (float)(cnt_hist[0][i] - cnt_hist[SPD_HIST_NUM - 1U][i]) * mm_per_count[i];
+                speed[i] = fabsf(d) / window_s;
+            }
+#if !POS_USE_ENC2
+            speed[1] = speed[0];
+#endif
+        }
+
+        /* 左右それぞれ：目標速度（0 以上、上限 CFG_SPEED_MAX_MMPS）→ 加速制限 → 速度 PI → duty */
+        const float tgt_lr[2] = { tgt.left, tgt.right };
+        for (int i = 0; i < 2; i++)
+        {
+            float t = tgt_lr[i];
+            if (t < 0.0f) t = 0.0f;
+            if (t > CFG_SPEED_MAX_MMPS) t = CFG_SPEED_MAX_MMPS;
+
+            float prev_ref = ref[i];
+            if (ref[i] < t)
+            {
+                ref[i] += SPD_ACCEL_MMPS2 * dt;
+                if (ref[i] > t) ref[i] = t;
+            }
+            else
+            {
+                ref[i] = t;                                   /* 減速は制限しない */
+            }
+
+            float out;
+            if (!run || ref[i] <= 0.0f)
+            {
+                out = 0.0f;                                   /* 動かさない・目標 0：出力 0（積分も捨てる） */
+                SpeedCtrl_Reset(&ctrl[i]);
+                kick_end[i] = 0U;
+            }
+            else
+            {
+                if (prev_ref <= 0.0f) kick_end[i] = now + SPD_KICK_MS;   /* 止まっていた輪が動き出すとき、始動の強めの duty */
+                if (kick_end[i] != 0U && (int32_t)(now - kick_end[i]) < 0)
+                {
+                    out = SPD_KICK_DUTY;
+                    SpeedCtrl_Reset(&ctrl[i]);
+                    ctrl[i].integ = SPD_KICK_DUTY / SPD_KI;   /* PI へ切り替わる瞬間に duty が落ちないようにする */
+                }
+                else
+                {
+                    out = SpeedCtrl_Update(&ctrl[i], ref[i] - speed[i], dt);
+                }
+            }
+            if (out < 0.0f)         out = 0.0f;               /* 後退はしない */
+            if (out > SPD_DUTY_MAX) out = SPD_DUTY_MAX;
+            duty[i] = out;
+        }
+        /* 毎周期、必ず出す（止めるときも 0 を出す。Motor_Set は緊急停止を見ないので、ここで 0 にする） */
+        Motor1_Set((int16_t)(motor_sign[0] * (int)(duty[0] + 0.5f)));
+        Motor2_Set((int16_t)(motor_sign[1] * (int)(duty[1] + 0.5f)));
+
+        if ((int)st.display_mode != last_mode)
+        {
+            last_mode = (int)st.display_mode;
+            snprintf(g_tx_buf, sizeof(g_tx_buf), "# t=%lu ms  %s\r\n", (unsigned long)(now - t_start), State_DisplayModeName(st.display_mode));
+            Serial_Print(g_tx_buf);
+        }
+
+        if (now - t_print >= HEAD_PRINT_MS)
+        {
+            t_print = now;
+            snprintf(g_tx_buf, sizeof(g_tx_buf),
+                     "%lu,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",
+                     (unsigned long)(now - t_start), (int)st.display_mode,
+                     (int)us.dist_mm[0], (int)us.dist_mm[1], (int)us.dist_mm[2], (int)us.dist_mm[3],
+                     us.estimated, (int)us.y_mm,
+                     (int)(theta * (180.0f / 3.14159265f) * 10.0f),
+                     (int)vlim, (int)fo.v_ref, (int)ref[0], (int)ref[1], (int)speed[0], (int)speed[1],
+                     (int)(duty[0] + 0.5f), (int)(duty[1] + 0.5f));
+            Serial_Print(g_tx_buf);
+        }
+    }
+
+    Motor1_Set(0);
+    Motor2_Set(0);
+    Notify_BuzzerOff();
+    EmergencyStop_Enable(0U);
+    EmergencyStop_Clear();
+    Serial_Println("# Stopped by user ('q').");
+    Serial_Println("[TEST c] Done.");
 }
 
 /* ============================================================
