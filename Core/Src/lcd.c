@@ -126,14 +126,15 @@ void Lcd_FillScreen(uint16_t color)
   lcd_cs(1);
 }
 
-/* ---- 状態表示（停止中 / 追従中 / 追従中の障害物停止 / エラー）----
- * 日本語フォントを持っていないため、文字は 5x7 の英字（STOP / FOLLOW / ERROR）を拡大して描く。
- * 色 + 図形 + 英字で状態を区別する。
- *   STOP   : 赤の背景 + 白い四角     （停止中）
+/* ---- 状態表示（停止中 / 追従中 / 追従中の障害物停止 / 見失い / 緊急停止）----
+ * 日本語フォントを持っていないため、文字は 5x7 の英字（STOP / FOLLOW / OBSTACLE / LOST / ESTOP）を拡大して描く。
+ * 色 + 図形 + 英字で状態を区別する。停止中は要因によらず黄（R43、LCD-02）。
+ *   STOP   : 黄の背景 + 黒い四角     （停止中）
  *   FOLLOW : 緑の背景 + 白い右向き三角（追従中）
- *   ERROR  : 黄の背景 + 黒い三角と「!」（エラー）
+ *   LOST / ESTOP : 黄の背景 + 黒い三角と「!」（停止中：見失い / 緊急停止）。文字で区別する
  *   FOLLOW_OBSTACLE : 追従中と同じ緑の背景・三角・"FOLLOW" に、白い縦棒（前方の壁）と "OBSTACLE" を足す
  */
+#define STOP_YELLOW  LCD_RGB(255, 200, 0)   /* 停止中の背景色 */
 #define TEXT_SCALE   6          /* 5x7 を 6 倍 → 1 文字 30x42 px、字間 6 px */
 #define TEXT_TOP     170        /* 文字の上端 y（高さ 42 px → 下端 212。画面の高さは 240） */
 #define SUB_TEXT_SCALE 3        /* 障害物停止の補助文字 "OBSTACLE"。1 文字 15x21 px、字間 3 px */
@@ -192,9 +193,9 @@ static uint16_t state_pixel(LcdState s, int x, int y)
 
   switch (s) {
   case LCD_STATE_STOP:
-    if (text_on("STOP", x, y, TEXT_TOP, TEXT_SCALE))    return LCD_WHITE;
-    if (adx <= 40 && ady <= 40)   return LCD_WHITE;               /* 白い四角 */
-    return LCD_RGB(200, 0, 0);
+    if (text_on("STOP", x, y, TEXT_TOP, TEXT_SCALE))    return LCD_BLACK;
+    if (adx <= 40 && ady <= 40)   return LCD_BLACK;               /* 黒い四角 */
+    return STOP_YELLOW;
 
   case LCD_STATE_FOLLOW:
   case LCD_STATE_FOLLOW_OBSTACLE:
@@ -209,10 +210,11 @@ static uint16_t state_pixel(LcdState s, int x, int y)
     }
     return LCD_RGB(0, 150, 0);
 
-  case LCD_STATE_ERROR:
+  case LCD_STATE_LOST:
+  case LCD_STATE_ESTOP:
   default: {
-    const uint16_t yellow = LCD_RGB(255, 200, 0);
-    if (text_on("ERROR", x, y, TEXT_TOP, TEXT_SCALE))   return LCD_BLACK;
+    const uint16_t yellow = STOP_YELLOW;
+    if (text_on(s == LCD_STATE_LOST ? "LOST" : "ESTOP", x, y, TEXT_TOP, TEXT_SCALE))   return LCD_BLACK;
     if (y >= cy - 50 && y <= cy + 50 && adx <= (y - (cy - 50)) * 55 / 100) {  /* 黒い三角 */
       if (adx <= 6 && y >= cy - 15 && y <= cy + 25)  return yellow;   /* 「!」の棒 */
       if (adx <= 7 && y >= cy + 32 && y <= cy + 42)  return yellow;   /* 「!」の点 */

@@ -31,16 +31,17 @@ void Lcd_Init(void);
 /* 画面全体を1色で塗りつぶす */
 void Lcd_FillScreen(uint16_t color);
 
-/* 状態表示（停止中 / 追従中 / 追従中の障害物停止 / エラー） */
+/* 状態表示（停止中 / 追従中 / 追従中の障害物停止 / 見失い / 緊急停止）。「エラー」状態はない（D-04） */
 typedef enum {
-  LCD_STATE_STOP = 0,    /* 停止中: 赤の背景 + 白い四角 + "STOP" */
+  LCD_STATE_STOP = 0,    /* 停止中: 黄の背景 + 黒い四角 + "STOP" */
   LCD_STATE_FOLLOW,      /* 追従中: 緑の背景 + 白い右向き三角 + "FOLLOW" */
-  LCD_STATE_ERROR,       /* エラー: 黄の背景 + 黒い警告三角 + "ERROR" */
-  LCD_STATE_FOLLOW_OBSTACLE  /* 追従中の障害物停止: 追従中と同じ緑の背景・三角・"FOLLOW" に、前方の壁と "OBSTACLE" を足す
+  LCD_STATE_FOLLOW_OBSTACLE, /* 追従中の障害物停止: 追従中と同じ緑の背景・三角・"FOLLOW" に、前方の壁と "OBSTACLE" を足す
                                 (状態は追従中のまま。#37 案B) */
+  LCD_STATE_LOST,        /* 停止中（見失い）: 黄の背景 + 黒い警告三角 + "LOST" */
+  LCD_STATE_ESTOP        /* 停止中（緊急停止）: 黄の背景 + 黒い警告三角 + "ESTOP" */
 } LcdState;
 
-/* 状態を画面全体に表示する。日本語フォントがないため、文字は英字（STOP / FOLLOW / OBSTACLE / ERROR）。 */
+/* 状態を画面全体に表示する。日本語フォントがないため、文字は英字（STOP / FOLLOW / OBSTACLE / LOST / ESTOP）。 */
 void Lcd_DrawState(LcdState s);
 
 #endif /* LCD_H */
