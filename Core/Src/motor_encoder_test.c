@@ -619,6 +619,18 @@ static void Test_StateManagement(void)
     Serial_Println("[TEST b] Done.");
 }
 
+/* 'q' が来ていたら 1 を返す。受信済みの 1 文字を読む。
+ * SR を読んでから DR を読むので、受信オーバーラン（ORE）が起きていてもフラグが消え、次の受信を読める */
+static uint8_t Serial_QuitPressed(void)
+{
+    if (__HAL_UART_GET_FLAG(&huart2, UART_FLAG_ORE) || __HAL_UART_GET_FLAG(&huart2, UART_FLAG_RXNE))
+    {
+        char key = (char)(huart2.Instance->DR & 0xFFU);
+        return (key == 'q' || key == 'Q') ? 1U : 0U;
+    }
+    return 0U;
+}
+
 /* ============================================================
    Test c: 追従制御（Issue #48）。モータが回る。
    超音波 4 個 → 位置推定 → 位置P（追従距離 100mm を保つ目標速度 v*）→ 向き制御（左右に分ける）
@@ -712,17 +724,16 @@ static void Test_FollowControl(void)
         t_next += CFG_STATE_LOOP_MS;
         while ((int32_t)(HAL_GetTick() - t_next) < 0)
         {
-            if (__HAL_UART_GET_FLAG(&huart2, UART_FLAG_RXNE))
-            {
-                char key = (char)(huart2.Instance->DR & 0xFFU);
-                if (key == 'q' || key == 'Q') stopped = 1U;
-            }
+            if (Serial_QuitPressed()) stopped = 1U;
         }
+        if (Serial_QuitPressed()) stopped = 1U;     /* 周期が遅れて待ちに入らなかったときも、毎周期かならず 1 回は確認する */
         if (stopped) break;
 
         uint32_t now = HAL_GetTick();
         float    dt  = (float)(now - t_prev) / 1000.0f;
         t_prev = now;
+        if (dt < 0.001f) dt = 0.001f;               /* 0 にしない（遅れを取り戻して何周も同じ ms に回ったとき） */
+        if (dt > 0.1f)   dt = 0.1f;                 /* 長い遅れの後に、加速や積分が一気に進まないようにする */
 
         /* 超音波：60ms ごとに組を交互に鳴らす */
         if ((int32_t)(now - t_us) >= 0)
@@ -773,7 +784,7 @@ static void Test_FollowControl(void)
             for (int i = 0; i < 2; i++)
             {
                 float d = (float)(cnt_hist[0][i] - cnt_hist[SPD_HIST_NUM - 1U][i]) * mm_per_count[i];
-                speed[i] = fabsf(d) / window_s;
+                if (window_s > 0.0f) speed[i] = fabsf(d) / window_s;   /* 窓が 0 のときは前回の値を保つ（inf・NaN を作らない） */
             }
 #if !POS_USE_ENC2
             speed[1] = speed[0];
@@ -808,7 +819,7 @@ static void Test_FollowControl(void)
             }
             else
             {
-                if (prev_ref <= 0.0f) kick_end[i] = now + SPD_KICK_MS;   /* 止まっていた輪が動き出すとき、始動の強めの duty */
+                if (prev_ref <= 0.0f && t >= FOLLOW_KICK_MIN_MMPS) kick_end[i] = now + SPD_KICK_MS;   /* 止まっていた輪が動き出すとき、始動の強めの duty（目標がごく小さいときは出さない） */
                 if (kick_end[i] != 0U && (int32_t)(now - kick_end[i]) < 0)
                 {
                     out = SPD_KICK_DUTY;
