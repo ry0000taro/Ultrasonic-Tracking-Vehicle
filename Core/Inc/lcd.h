@@ -3,8 +3,8 @@
   * @file    lcd.h
   * @brief   液晶 MSP2807（2.8インチ 240x320 SPI）の簡易ドライバ（Issue #18）
   *
-  * 配線（ピン確定 2026-11-16。docs/pin_assignment.md v0.3）:
-  *   CS=PB12(GPIO)  RESET=PB14(GPIO)  DC/RS=PB10(GPIO)
+  * 配線（ピン確定 2026-11-20。docs/pin_assignment.md v0.4）:
+  *   CS=PB12(GPIO)  RESET=PA10(GPIO)  DC/RS=PB14(GPIO)
   *   SCK=PB13(SPI2_SCK)  SDI=PB15(SPI2_MOSI)  ※液晶は受信のみ（MISO 不要）
   *
   * 駆動ICは ILI9341 を仮定している（MSP2807 は一般に ILI9341。ドキュメント上は未確認）。
@@ -31,14 +31,16 @@ void Lcd_Init(void);
 /* 画面全体を1色で塗りつぶす */
 void Lcd_FillScreen(uint16_t color);
 
-/* 状態表示（停止中 / 追従中 / エラー） */
+/* 状態表示（停止中 / 追従中 / 追従中の障害物停止 / エラー） */
 typedef enum {
   LCD_STATE_STOP = 0,    /* 停止中: 赤の背景 + 白い四角 + "STOP" */
   LCD_STATE_FOLLOW,      /* 追従中: 緑の背景 + 白い右向き三角 + "FOLLOW" */
-  LCD_STATE_ERROR        /* エラー: 黄の背景 + 黒い警告三角 + "ERROR" */
+  LCD_STATE_ERROR,       /* エラー: 黄の背景 + 黒い警告三角 + "ERROR" */
+  LCD_STATE_FOLLOW_OBSTACLE  /* 追従中の障害物停止: 追従中と同じ緑の背景・三角・"FOLLOW" に、前方の壁と "OBSTACLE" を足す
+                                (状態は追従中のまま。#37 案B) */
 } LcdState;
 
-/* 状態を画面全体に表示する。日本語フォントがないため、文字は英字（STOP / FOLLOW / ERROR）。 */
+/* 状態を画面全体に表示する。日本語フォントがないため、文字は英字（STOP / FOLLOW / OBSTACLE / ERROR）。 */
 void Lcd_DrawState(LcdState s);
 
 #endif /* LCD_H */
