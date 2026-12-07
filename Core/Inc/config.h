@@ -1,0 +1,90 @@
+/**
+  ******************************************************************************
+  * @file    config.h
+  * @brief   設定変数（調整する数値）を1か所に集めたヘッダ（Issue #43、D-06）
+  *
+  * 評価の場や実機の調整で書き換える値は、ここだけを見れば分かるようにする。
+  * 変更したらビルドして書き込む。ハードウェア固有の値（ピン、タイマ周期 PWM_PERIOD など）は
+  * ここに置かず、main.h / CubeMX 生成コード / 各ドライバに残す。
+  *
+  * 仕様の出どころ: docs/requirements_by_part.md（D-06、D-15、R28、R29、SOFT-xx）。
+  * 「仮」と書いてある値は実機で調整して確定する（SOFT-15）。
+  * 表中の単位: 距離 [mm]、速度 [mm/s]、時間 [ms]、角度 [rad]、duty [%]。
+  ******************************************************************************
+  */
+#ifndef CONFIG_H
+#define CONFIG_H
+
+/* ============================================================
+   1. 追従・停止・見失い（R40〜R42、SOFT-03、SOFT-05、SOFT-06）
+   ============================================================ */
+#define CFG_FOLLOW_DIST_MM      100.0f  /* 追従距離（R40）。対象との距離をこの値に保つ */
+#define CFG_FOLLOW_DEADBAND_MM  5.0f    /* 追従の不感帯 ±[mm]（SOFT-03）。偏差がこの範囲なら動かない */
+#define CFG_OBSTACLE_STOP_MM    40.0f   /* 障害物停止：内側センサの近い方がこれ以下で停止（R41、D-15） */
+#define CFG_OBSTACLE_RESUME_MM  50.0f   /* 障害物停止の解除：これを超えたら解除（D-15） */
+#define CFG_DETECT_MAX_MM       300.0f  /* 対象を検出したとみなす距離の上限。見失い判定にも使う（US-03） */
+#define CFG_LOST_TIME_MS        1000U   /* 4個とも検出できない状態がこれだけ続いたら停止（R42、SOFT-06） */
+
+/* ============================================================
+   2. 走行速度・直進距離（R28、R29、SOFT-07、SOFT-09）
+   ============================================================ */
+#define CFG_TARGET_SPEED_MMPS   0.0f    /* 設定速度（R28、INP-02）。評価で指定された値を入れる。0 のままでは動かない。TODO: 値は指定待ち */
+#define CFG_SPEED_MAX_MMPS      500.0f  /* 速度の上限（R12。0.5 m/s） */
+#define CFG_ACCEL_MAX_MMPS2     300.0f  /* 加速度の上限（MOT-04、SOFT-07。0.3 m/s^2） */
+#define CFG_TRAVEL_DISTANCE_MM  0.0f    /* 直進距離（R29、INP-03、D-12 A案）。TODO: 値は指定待ち。SOFT-09 の実装時に使う */
+
+/* ============================================================
+   3. エンコーダ・モータの向き（ENC-02、ENC-03、ENC-08）
+   ============================================================ */
+#define MM_PER_COUNT_1     0.039f   /* TODO(#31): 仮の値（2048PPR x4逓倍・出力軸側の計算値）。実機で測った値に置き換える（Encoder1） */
+#define MM_PER_COUNT_2     0.039f   /* TODO(#31): 同上（Encoder2）。左右別々に測る */
+#define POS_MOTOR1_SIGN   -1        /* Motor1 の出力の向き。+1 の duty で逆に進んだため -1（正の duty で前進するなら +1） */
+#define POS_MOTOR2_SIGN   -1        /* 同上（Motor2） */
+#define POS_USE_ENC2       1        /* 1: Encoder2 で右輪の距離・速度を測る / 0: Encoder2 未接続の間、左（Encoder1）の値だけで左右とも制御する（右の距離・速度は左と同じ値を表示）。位置制御（Test 5）と速度制御（Test 6）で共通 */
+
+/* ============================================================
+   4. 位置制御（Test 5, Issue #31）
+   ============================================================ */
+#define POS_KP             0.20f   /* 比例ゲイン [duty % / mm]（仮。偏差 100mm で duty 20%、250mm 以上で上限 50%） */
+#define POS_DEADBAND_MM    5.0f     /* 残り偏差がこれ以下で止める [mm] */
+#define POS_DUTY_MIN       20.0f    /* 走行中に出す最小 duty [%]（仮）。これ未満だと動き続けられず、目標の手前で止まる */
+#define POS_DUTY_MAX       50.0f    /* 位置制御テストで出す duty の上限 [%] */
+#define POS_KICK_DUTY      30.0f    /* 始動時に出す強めの duty [%]（静止摩擦に勝つため。仮） */
+#define POS_KICK_MS        150U     /* 始動の強めの duty を出す時間 [ms]（仮） */
+#define POS_TARGET_MAX_MM  2000     /* 入力できる目標距離の上限 [mm] */
+#define POS_LOOP_MS        50U      /* 制御周期 [ms] */
+
+/* ============================================================
+   5. 速度制御（Test 6, Issue #33）。MM_PER_COUNT_1/2 と POS_MOTOR1/2_SIGN は上と共通
+   ============================================================ */
+#define SPD_TARGET_MAX_MMPS 60      /* 入力できる目標速度の上限 [mm/s]。暫定：duty 90% で約 63 mm/s までしか出なかったため。MM_PER_COUNT を実測してから見直す（設計書は最大 0.5 m/s） */
+#define SPD_KP              0.05f   /* 比例ゲイン [duty % / (mm/s)]（仮） */
+#define SPD_KI              1.00f   /* 積分ゲイン [duty % / (mm/s·s)]（仮）。0.30 では目標へ約 5 秒かかり遅かったため上げた */
+#define SPD_INTEG_MAX       90.0f   /* 積分項の上限 [duty %]（仮）。500 mm/s で走り続けるのに必要な duty（約 70〜80 %）を積分項が出せる大きさ */
+#define SPD_DUTY_MAX        90.0f   /* 速度制御テストで出す duty の上限 [%]。500 mm/s は無負荷で約 70 %、荷重で約 80 % 必要（設計書）。100 %まで使い切らず余裕を残す */
+#define SPD_ACCEL_MMPS2     CFG_ACCEL_MAX_MMPS2 /* 目標速度の加速の制限 [mm/s^2]（0.3 m/s^2） */
+#define SPD_LOOP_MS         10U     /* 制御周期 [ms]（設計書は 1 ms。テストでは 10 ms） */
+#define SPD_HIST_NUM        6U      /* 速度を求めるために保存するカウントの件数（窓 = (件数-1) x 周期 = 50 ms） */
+#define SPD_KICK_DUTY       30.0f   /* 始動時に出す強めの duty [%]（位置制御テストと同じ） */
+#define SPD_KICK_MS         150U    /* 始動の強めの duty を出す時間 [ms] */
+#define SPD_BAND_RATIO      0.10f   /* 目標速度に「達した」とみなす範囲（目標の ±10 %） */
+#define SPD_HOLD_MS         4000U   /* 目標速度に達してから止めるまでの時間 [ms] */
+#define SPD_PRINT_MS        20U     /* 表示（CSV）の間隔 [ms]。1 行は約 30 文字で送信に約 3 ms かかるので、制御周期（10 ms）を超えない範囲で短くする */
+#define SPD_RAW_NUM         1000U   /* 生データ（毎周期の時刻・左のカウント・duty）の保存件数。10 ms 周期で 10 秒分 */
+
+/* ============================================================
+   6. 向き制御（メニュー a, Issue #41）。速度制御（SPD_*）と MM_PER_COUNT_1/2・POS_MOTOR1/2_SIGN を共用する。
+   左 = Motor1 + Encoder1、右 = Motor2 + Encoder2（ENC-08：左右の対応は要確認）。
+   下の HEAD_* は TODO(SOFT-15)：すべて仮の値。実機で調整する。
+   ============================================================ */
+#define HEAD_DEAD_RAD       0.05f   /* 不感帯 [rad]（約 3°） */
+#define HEAD_K_THETA        50.0f   /* 向きの比例ゲイン [mm/s / rad]（θ = 0.3 rad で速度差 15 mm/s） */
+#define HEAD_DIFF_MAX       30.0f   /* 速度差の上限 [mm/s]（速度制御テストの上限 60 mm/s の半分） */
+#define HEAD_THETA_MAX      0.5f    /* 位置を推定できないときの θ [rad]（約 29°） */
+#define HEAD_INIT_Y_MM      CFG_FOLLOW_DIST_MM /* 位置推定の初期値 Y [mm]（追従距離） */
+#define HEAD_LOOP_MS        10U     /* 制御周期 [ms] */
+#define HEAD_US_PERIOD_MS   60U     /* 超音波を鳴らす間隔 [ms]（2個ずつの組を交互に） */
+#define HEAD_LOST_MS        500U    /* どのセンサも検出できない状態がこれだけ続いたら、目標速度を 0 にする [ms]（テスト用。本番の見失い時間は CFG_LOST_TIME_MS） */
+#define HEAD_PRINT_MS       50U     /* CSV を出す間隔 [ms] */
+
+#endif /* CONFIG_H */

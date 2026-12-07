@@ -19,9 +19,10 @@ extern "C" {
 #endif
 
 #include "ultrasonic.h"
+#include "config.h"
 
 /* 対象を検出したとみなす距離の上限 [mm]（見失い判定 300mm と同じ） */
-#define TE_DETECT_MAX_MM    300.0f
+#define TE_DETECT_MAX_MM    CFG_DETECT_MAX_MM
 
 /* 位置推定の結果（Notion の UsResult） */
 typedef struct
