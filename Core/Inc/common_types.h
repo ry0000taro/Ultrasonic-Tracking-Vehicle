@@ -53,6 +53,9 @@ typedef struct {
   uint8_t     enable;         /* 1: 制御層がモータを動かしてよい（追従中で、障害物停止でないとき） */
   uint8_t     obstacle_stop;  /* 1: 障害物で止まっている（状態は追従中のまま。D-05、BZ-04） */
   DisplayMode display_mode;   /* 上の値から導いた表示モード */
+  uint8_t     target_detected;/* 1: 今、追従対象を検出している（4個のどれかが CFG_DETECT_MAX_MM 以内。停止中も毎周期更新する） */
+  uint8_t     obstacle_detected;/* 1: 今、内側センサが CFG_OBSTACLE_STOP_MM 以下（確認用。停止中も毎周期更新する。
+                                    ヒステリシスなしの瞬時値で、停止の判断には obstacle_stop を使う） */
 } StateOut;
 
 /* 制御層への指令。左右の目標速度 [mm/s]（後退禁止のため 0 以上。D-02、SOFT-04）。

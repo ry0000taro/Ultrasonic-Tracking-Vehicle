@@ -136,6 +136,42 @@ static void test_detect_range_boundary(void)
   CHECK(o.state == STATE_STOP);
 }
 
+static void test_target_detected_flag_in_stop_state(void)
+{
+  State_Init(0U, 0U);
+  StateOut o = step_none(0U, 10U);
+  CHECK(o.state == STATE_STOP);
+  CHECK(o.target_detected == 0U);               /* 起動直後、対象なし */
+
+  o = step_target(0U, 20U);
+  CHECK(o.state == STATE_STOP);                 /* 停止中は検出しても開始しない */
+  CHECK(o.target_detected == 1U);               /* だが対象は認識している */
+
+  o = step(0U, 30U, CFG_DETECT_MAX_MM, FAR_MM, FAR_MM, FAR_MM);
+  CHECK(o.target_detected == 1U);               /* 境界ちょうどは検出あり */
+  o = step(0U, 40U, CFG_DETECT_MAX_MM + 1.0f, FAR_MM, FAR_MM, FAR_MM);
+  CHECK(o.target_detected == 0U);
+  o = step(0U, 50U, -1.0f, -1.0f, -1.0f, -1.0f);
+  CHECK(o.target_detected == 0U);               /* 応答なしは検出なし */
+}
+
+static void test_obstacle_detected_flag_in_stop_state(void)
+{
+  State_Init(0U, 0U);
+  StateOut o = step(0U, 10U, FAR_MM, 100.0f, FAR_MM, FAR_MM);
+  CHECK(o.obstacle_detected == 0U);             /* 100mm は障害物ではない */
+  o = step(0U, 20U, FAR_MM, CFG_OBSTACLE_STOP_MM, FAR_MM, FAR_MM);
+  CHECK(o.state == STATE_STOP);
+  CHECK(o.obstacle_detected == 1U);             /* 停止中でも、内側が停止距離以下なら検出あり（境界を含む） */
+  CHECK(o.obstacle_stop == 0U);                 /* 停止の判断（obstacle_stop）は追従中だけ */
+  o = step(0U, 30U, FAR_MM, FAR_MM, CFG_OBSTACLE_STOP_MM + 1.0f, FAR_MM);
+  CHECK(o.obstacle_detected == 0U);
+  o = step(0U, 40U, 10.0f, FAR_MM, FAR_MM, 10.0f);
+  CHECK(o.obstacle_detected == 0U);             /* 外側（0、3）は障害物の判定に使わない */
+  o = step(0U, 50U, FAR_MM, -1.0f, -1.0f, FAR_MM);
+  CHECK(o.obstacle_detected == 0U);             /* 応答なしは検出なし */
+}
+
 static void test_no_response_counts_as_not_detected(void)
 {
   uint32_t t = 0U;
@@ -300,6 +336,8 @@ int main(void)
   RUN(test_obstacle_released_without_valid_inner_sensor);
   RUN(test_obstacle_cleared_when_stopped);
   RUN(test_obstacle_does_not_cause_lost);
+  RUN(test_target_detected_flag_in_stop_state);
+  RUN(test_obstacle_detected_flag_in_stop_state);
   RUN(test_display_mode_names);
   return REPORT();
 }
