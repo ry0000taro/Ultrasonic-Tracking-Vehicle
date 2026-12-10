@@ -9,7 +9,7 @@
  * 負の値は「応答なし」 */
 static StateOut step(uint8_t power_on, uint32_t now_ms, float outer_l, float inner_l, float inner_r, float outer_r)
 {
-  StateIn  in;
+  StateIn  in = {0};                                /* est_valid=0（位置なし）にしておく。位置の急変は別の関数で試す */
   StateOut out;
   const float d[US_SENSOR_NUM] = { outer_l, inner_l, inner_r, outer_r };
   in.power_on = power_on;
@@ -170,6 +170,103 @@ static void test_obstacle_detected_flag_in_stop_state(void)
   CHECK(o.obstacle_detected == 0U);             /* 外側（0、3）は障害物の判定に使わない */
   o = step(0U, 50U, FAR_MM, -1.0f, -1.0f, FAR_MM);
   CHECK(o.obstacle_detected == 0U);             /* 応答なしは検出なし */
+}
+
+/* 位置（X, Y）つきで 1 周期ぶんの入力を作る。距離は対象が正面にいる想定（検出あり）で固定 */
+static StateOut step_pos(uint8_t power_on, uint32_t now_ms, uint8_t est_valid, float x, float y)
+{
+  StateIn  in = {0};
+  StateOut out;
+  for (int i = 0; i < US_SENSOR_NUM; i++) { in.dist_mm[i] = 100.0f; in.no_resp[i] = 0; }
+  in.power_on  = power_on;
+  in.now_ms    = now_ms;
+  in.est_valid = est_valid;
+  in.x_mm      = x;
+  in.y_mm      = y;
+  State_Update(&in, &out);
+  return out;
+}
+
+/* 位置を 10ms ごとに与えて、追従中にする。最後の時刻を返す */
+static uint32_t start_following_with_pos(float x, float y)
+{
+  State_Init(0U, 0U);
+  (void)step_pos(0U, 0U, 1U, x, y);
+  (void)step_pos(1U, 10U, 1U, x, y);              /* OFF→ON：追従を開始する（このとき位置の基準は取り直しになる） */
+  (void)step_pos(1U, 20U, 1U, x, y);              /* 次の周期で、基準（t=20）を取る */
+  return 20U;
+}
+
+static void test_position_jump_flag(void)
+{
+  uint32_t t = start_following_with_pos(0.0f, 100.0f);
+  StateOut o = step_pos(1U, t + 10U, 1U, 0.0f, 100.0f);
+  CHECK(o.position_jump == 0U);
+
+  /* 基準（t=10）から WINDOW_MS 後に、CFG_LOST_JUMP_MM を超えて動く */
+  o = step_pos(1U, t + CFG_LOST_JUMP_WINDOW_MS, 1U, 0.0f, 100.0f + CFG_LOST_JUMP_MM + 10.0f);
+  CHECK(o.position_jump == 1U);                    /* 確認用の表示は、停止の設定に関わらず出る */
+
+  o = step_pos(1U, t + CFG_LOST_JUMP_WINDOW_MS + 10U, 1U, 0.0f, 100.0f + CFG_LOST_JUMP_MM + 10.0f);
+  CHECK(o.position_jump == 1U);                    /* 保持時間のあいだは 1 のまま */
+  o = step_pos(1U, t + CFG_LOST_JUMP_WINDOW_MS + CFG_LOST_JUMP_HOLD_MS, 1U, 0.0f, 100.0f + CFG_LOST_JUMP_MM + 10.0f);
+  CHECK(o.position_jump == 0U);                    /* 保持時間をすぎたら 0 */
+}
+
+static void test_position_jump_small_move_is_not_jump(void)
+{
+  uint32_t t = start_following_with_pos(0.0f, 100.0f);
+  StateOut o = step_pos(1U, t + CFG_LOST_JUMP_WINDOW_MS, 1U, 0.0f, 100.0f + CFG_LOST_JUMP_MM - 10.0f);
+  CHECK(o.position_jump == 0U);                    /* しきい値より小さな動きは急変ではない */
+  CHECK(o.state == STATE_FOLLOW);
+}
+
+static void test_position_jump_not_compared_within_window(void)
+{
+  uint32_t t = start_following_with_pos(0.0f, 100.0f);
+  StateOut o = step_pos(1U, t + CFG_LOST_JUMP_WINDOW_MS - 10U, 1U, 0.0f, 100.0f + 5.0f * CFG_LOST_JUMP_MM);
+  CHECK(o.position_jump == 0U);                    /* 比べる間隔に達していない周期では、比べない */
+}
+
+static void test_position_jump_no_estimate_is_ignored(void)
+{
+  uint32_t t = start_following_with_pos(0.0f, 100.0f);
+  StateOut o = step_pos(1U, t + CFG_LOST_JUMP_WINDOW_MS, 0U, 0.0f, 100.0f + 5.0f * CFG_LOST_JUMP_MM);
+  CHECK(o.position_jump == 0U);                    /* 位置がない（est_valid=0）間は判定しない */
+  CHECK(o.state == STATE_FOLLOW);
+}
+
+static void test_position_jump_stale_reference_is_reseeded(void)
+{
+  uint32_t t = start_following_with_pos(0.0f, 100.0f);
+  /* 位置が取れない時間が RESEED_MS を超えたあとの最初の位置は、古い基準と比べず、基準にする */
+  StateOut o = step_pos(1U, t + CFG_LOST_JUMP_RESEED_MS + 50U, 1U, 0.0f, 100.0f + 5.0f * CFG_LOST_JUMP_MM);
+  CHECK(o.position_jump == 0U);
+}
+
+static void test_position_jump_in_stop_state_is_shown_but_does_not_start(void)
+{
+  State_Init(0U, 0U);
+  (void)step_pos(0U, 0U, 1U, 0.0f, 100.0f);
+  (void)step_pos(0U, 10U, 1U, 0.0f, 100.0f);
+  StateOut o = step_pos(0U, CFG_LOST_JUMP_WINDOW_MS + 10U, 1U, 0.0f, 100.0f + 5.0f * CFG_LOST_JUMP_MM);
+  CHECK(o.state == STATE_STOP);
+  CHECK(o.stop_cause == CAUSE_NONE);               /* 停止中は、急変しても停止要因を付けない */
+  CHECK(o.position_jump == 1U);                    /* 確認用の表示は停止中も出る */
+}
+
+static void test_position_jump_lost_only_when_enabled(void)
+{
+  uint32_t t = start_following_with_pos(0.0f, 100.0f);
+  StateOut o = step_pos(1U, t + CFG_LOST_JUMP_WINDOW_MS, 1U, 0.0f, 100.0f + 5.0f * CFG_LOST_JUMP_MM);
+#if CFG_LOST_JUMP_ENABLE
+  CHECK(o.state == STATE_STOP);                    /* 急変で見失い（対象は検出していても止まる） */
+  CHECK(o.stop_cause == CAUSE_LOST);
+  CHECK(o.display_mode == DISP_LOST);
+#else
+  CHECK(o.state == STATE_FOLLOW);                  /* 無効のときは、急変しても止まらない */
+  CHECK(o.stop_cause == CAUSE_NONE);
+#endif
 }
 
 static void test_no_response_counts_as_not_detected(void)
@@ -338,6 +435,13 @@ int main(void)
   RUN(test_obstacle_does_not_cause_lost);
   RUN(test_target_detected_flag_in_stop_state);
   RUN(test_obstacle_detected_flag_in_stop_state);
+  RUN(test_position_jump_flag);
+  RUN(test_position_jump_small_move_is_not_jump);
+  RUN(test_position_jump_not_compared_within_window);
+  RUN(test_position_jump_no_estimate_is_ignored);
+  RUN(test_position_jump_stale_reference_is_reseeded);
+  RUN(test_position_jump_in_stop_state_is_shown_but_does_not_start);
+  RUN(test_position_jump_lost_only_when_enabled);
   RUN(test_display_mode_names);
   return REPORT();
 }

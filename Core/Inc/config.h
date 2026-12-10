@@ -32,6 +32,17 @@
 #define FOLLOW_KP               0.5f    /* 追従の位置Pゲイン [mm/s / mm]（仮。Issue #48 で実機調整）。偏差 100mm（距離 200mm）で 50 mm/s */
 #define FOLLOW_KICK_MIN_MMPS    10.0f   /* 始動の強めの duty を出す、目標速度の下限 [mm/s]。これ未満の小さな目標では出さない（不感帯のすぐ外で通り過ぎるのを防ぐ） */
 
+/* 見失い判定のもう一つの方式：位置（X, Y）が急に動いたら見失い（対象がほかの物に入れ替わった、反射で飛んだ、など）。
+ * 時間による見失い（CFG_LOST_TIME_MS）とは別に動き、どちらかが成り立てば見失い（停止要因は同じ「見失い」）。
+ * 位置は 60ms ごと（各センサは 120ms ごと）にしか更新されないので、WINDOW_MS 前の位置と比べる。値はすべて仮（実機で調整）。 */
+#ifndef CFG_LOST_JUMP_ENABLE
+#define CFG_LOST_JUMP_ENABLE    0       /* 1: 位置の急変を見失いにする / 0: 判定の結果（StateOut.position_jump）を出すだけで、停止はしない */
+#endif
+#define CFG_LOST_JUMP_MM        150.0f  /* この距離 [mm] より大きく動いたら急変（仮） */
+#define CFG_LOST_JUMP_WINDOW_MS 120U    /* 比べる間隔 [ms]。この時間たつごとに、前の位置と比べる */
+#define CFG_LOST_JUMP_RESEED_MS 500U    /* 位置が取れない時間がこれを超えたら、比べずに基準を取り直す [ms]（古い位置と比べない） */
+#define CFG_LOST_JUMP_HOLD_MS   1000U   /* 急変を検出したあと、StateOut.position_jump を 1 に保つ時間 [ms]（表示用） */
+
 /* 周期（Notion「関数一覧」7章。SOFT-13 で実行コンテキストを決めるまでは、メインループで回す） */
 #define CFG_STATE_LOOP_MS       10U     /* 状態管理・見失い・障害物の判定・ブザーの周期 [ms] */
 #define CFG_DISPLAY_LOOP_MS     100U    /* 液晶の表示モード確認の周期 [ms]（描くのは変化したときだけ。LCD-06） */
