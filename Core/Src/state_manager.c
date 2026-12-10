@@ -32,15 +32,40 @@ static int is_valid(const StateIn *in, int i)
   return (!in->no_resp[i]) && (in->dist_mm[i] >= US_RANGE_MIN_MM) && (in->dist_mm[i] <= US_RANGE_MAX_MM);
 }
 
-/* 見失い判定：4個のどれかが CFG_DETECT_MAX_MM 以内を検出していたら、その時刻を覚える。1 を返すと見失い */
-static int lost_judge(const StateIn *in)
+/* 対象検出：4個のどれかが、有効な距離で CFG_DETECT_MAX_MM 以内を検出していたら 1（US-03） */
+static int detected_now(const StateIn *in)
 {
   for (int i = 0; i < US_SENSOR_NUM; i++) {
     if (is_valid(in, i) && in->dist_mm[i] <= CFG_DETECT_MAX_MM) {
-      s_last_seen_ms = in->now_ms;
+      return 1;
     }
   }
+  return 0;
+}
+
+/* 見失い判定：対象を検出していたら、その時刻を覚える。1 を返すと見失い */
+static int lost_judge(const StateIn *in)
+{
+  if (detected_now(in)) {
+    s_last_seen_ms = in->now_ms;
+  }
   return (in->now_ms - s_last_seen_ms) >= CFG_LOST_TIME_MS;
+}
+
+/* 内側 2 個のうち、有効なものの近い方の距離を near_mm に入れる。有効なセンサがあれば 1、なければ 0 */
+static int inner_nearest(const StateIn *in, float *near_mm)
+{
+  float near = 1.0e9f;
+  int   any = 0;
+  const int inner[2] = { INNER_LEFT, INNER_RIGHT };
+  for (int k = 0; k < 2; k++) {
+    if (is_valid(in, inner[k])) {
+      any = 1;
+      if (in->dist_mm[inner[k]] < near) near = in->dist_mm[inner[k]];
+    }
+  }
+  *near_mm = near;
+  return any;
 }
 
 /* 障害物検知：内側 2 個の近い方で、停止（CFG_OBSTACLE_STOP_MM 以下）と解除（CFG_OBSTACLE_RESUME_MM 超）に
@@ -48,14 +73,7 @@ static int lost_judge(const StateIn *in)
 static void obstacle_detect(const StateIn *in)
 {
   float near_mm = 1.0e9f;
-  int   any = 0;
-  const int inner[2] = { INNER_LEFT, INNER_RIGHT };
-  for (int k = 0; k < 2; k++) {
-    if (is_valid(in, inner[k])) {
-      any = 1;
-      if (in->dist_mm[inner[k]] < near_mm) near_mm = in->dist_mm[inner[k]];
-    }
-  }
+  int   any = inner_nearest(in, &near_mm);
 
   if (!any) {
     s_obstacle = 0U;
@@ -109,6 +127,11 @@ void State_Update(const StateIn *in, StateOut *out)
   out->obstacle_stop = (s_state == STATE_FOLLOW) ? s_obstacle : 0U;
   out->enable        = (s_state == STATE_FOLLOW && !s_obstacle) ? 1U : 0U;
   out->display_mode  = derive_display_mode(s_state, s_cause, out->obstacle_stop);
+  out->target_detected = (uint8_t)detected_now(in);   /* 停止中も更新する（起動直後に対象を認識できているかの確認用） */
+  {
+    float near_mm = 0.0f;
+    out->obstacle_detected = (inner_nearest(in, &near_mm) && near_mm <= CFG_OBSTACLE_STOP_MM) ? 1U : 0U;   /* 瞬時値（確認用） */
+  }
 }
 
 const char *State_DisplayModeName(DisplayMode m)

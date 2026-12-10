@@ -68,6 +68,7 @@ static void Test_HeadingControl(void);
 static void Test_StateManagement(void);
 static void Test_FollowControl(void);
 static void Test_Production(void);
+static void Test_TargetDetect(void);
 static void Test_Encoder_Monitor(void);
 static void Test_Buzzer(void);
 static void Test_Lcd(void);
@@ -117,8 +118,10 @@ void MotorEncoderTest_Run(void)
                 case 'C': Test_FollowControl();     break;
                 case 'd':
                 case 'D': Test_Production();        break;
+                case 'e':
+                case 'E': Test_TargetDetect();      break;
                 default:
-                    Serial_Println("[!] Invalid input. Enter 1-9, a, b or c.");
+                    Serial_Println("[!] Invalid input. Enter 1-9 or a-e.");
                     break;
             }
             Print_Menu();
@@ -184,6 +187,7 @@ static void Print_Menu(void)
     Serial_Println(" b : State management (ultrasonic + motor power switch -> LCD + buzzer, motors OFF)");
     Serial_Println(" c : Follow control (ultrasonic -> position P -> heading -> speed PI, Motor1 + Motor2, CSV log, no LCD)");
     Serial_Println(" d : Production run (same as c + LCD + buzzer, quiet log)");
+    Serial_Println(" e : Target recognition at boot (shows detection while STOP, checks the startup spec, motors OFF)");
     Serial_Println("------------------------------------------------");
     Serial_Print  (" Enter number > ");
 }
@@ -746,6 +750,194 @@ static void Test_Production(void)
 
     Follow_RunLoop(1U, 1U, 0U);
     Serial_Println("[RUN d] Done.");
+}
+
+/* 1 行表示（\r で同じ行を書き換えている）を消す。履歴として残す行を出す前に呼ぶ */
+static void StatusLine_Clear(void)
+{
+    Serial_Print("\r                                                                                                              \r");
+}
+
+/* ============================================================
+   Test e: 追従対象の認識（起動直後の仕様の確認）。モータは回さない。液晶・ブザーも使わない。
+   起動直後の仕様（INP-01、US-03、R42）:
+     1. 起動直後は「停止中」。要因なし（STOP）。モータ電源がすでに ON でも、開始しない。
+     2. 対象は、4個のどれかが 300mm 以内（有効範囲 20〜4000mm）を検出したら「検出あり」。
+        停止中でも検出は更新される（開始する前に、対象を認識できているか確かめられる）。
+     3. 開始は、モータ電源の OFF→ON。開始すると「追従中」になる（このテストではモータは回らない）。
+     4. 追従中に 1 秒間、対象を検出できないと「停止中（見失い）」になる。
+   ここでは、距離・検出あり/なし・推定位置を表示し、1〜4 が仕様どおりに起きたら [OK] を出す。
+   ============================================================ */
+static void Test_TargetDetect(void)
+{
+    Serial_Println("\r\n[TEST e] Target recognition at boot (motors OFF, no LCD, no buzzer)");
+    Serial_Println("  Spec: boot = STOP. Power already ON at boot does NOT start. Target = any sensor <= 300mm.");
+    Serial_Println("  Detection is shown even while STOP. Start = motor power OFF->ON. FOLLOW + 1 s without target -> LOST.");
+    Serial_Println("  One status line (rewritten every 200 ms): POWER / STATE / TARGET / OBSTACLE, then the 4 distances and X,Y.");
+    Serial_Println("    TARGET YES = any sensor <= 300mm.  OBSTACLE YES = inner sensor d1/d2 <= 40mm.  '*' after a distance = within 300mm.");
+    Serial_Println("  Try: (1) boot with the target in front (2) move the target away/in (3) power OFF->ON (4) remove the target for 1 s.");
+    Serial_Println("Press Enter to start, 'q' to stop...");
+
+    if (!Serial_WaitEnter()) { Serial_Println("Cancelled."); return; }
+
+    Motor1_Set(0);
+    Motor2_Set(0);
+    Ultrasonic_Init();
+    uint8_t ok_mask = 0U;
+    int check = Ultrasonic_CheckConnection(&ok_mask);
+    snprintf(g_tx_buf, sizeof(g_tx_buf), "# ultrasonic check: result=%d ok_mask=0x%02X\r\n", check, ok_mask);
+    Serial_Print(g_tx_buf);
+
+    EmergencyStop_Clear();
+    EmergencyStop_Enable(1U);           /* モータ電源 OFF で出力を止める（このテストではモータは回さない） */
+    TargetEst_Reset(HEAD_INIT_Y_MM);
+
+    uint32_t now = HAL_GetTick();
+    uint8_t  power0 = EmergencyStop_PowerOn();
+    State_Init(power0, now);
+
+    UsResult us;
+    memset(&us, 0, sizeof(us));
+    for (int i = 0; i < US_SENSOR_NUM; i++) us.dist_mm[i] = -1.0f;
+    StateIn  in;
+    StateOut out;
+    memset(&in,  0, sizeof(in));
+    memset(&out, 0, sizeof(out));
+
+    snprintf(g_tx_buf, sizeof(g_tx_buf), "# boot: motor power is %s\r\n", power0 ? "ON (must NOT start)" : "OFF");
+    Serial_Print(g_tx_buf);
+    Serial_Println("# Events are kept as lines with [OK]/[NG]. The status line below them updates in place.");
+
+    uint32_t t_start = now;
+    uint32_t t_next  = now;
+    uint32_t t_us    = now;
+    uint32_t t_print = now;
+    int      pair_id = 0;
+    uint8_t  stopped = 0U;
+    uint8_t  first   = 1U;
+    uint8_t  prev_power  = power0;
+    int      prev_detect = -1;
+    int      prev_mode   = -1;
+    uint8_t  saw_start   = 0U;
+
+    while (1)
+    {
+        t_next += CFG_STATE_LOOP_MS;
+        while ((int32_t)(HAL_GetTick() - t_next) < 0)
+        {
+            if (Serial_QuitPressed()) stopped = 1U;
+        }
+        if (Serial_QuitPressed()) stopped = 1U;
+        if (stopped) break;
+
+        now = HAL_GetTick();
+        if ((int32_t)(now - t_us) >= 0)
+        {
+            Ultrasonic_Trigger(pair_id);
+            pair_id = (pair_id + 1) % US_PAIR_NUM;
+            t_us += HEAD_US_PERIOD_MS;
+        }
+
+        float dist[US_SENSOR_NUM];
+        int   no_resp[US_SENSOR_NUM];
+        Ultrasonic_GetResult(dist, no_resp);
+        (void)TargetEst_Update(dist, no_resp, &us);
+
+        in.power_on = EmergencyStop_PowerOn();
+        in.now_ms   = now;
+        for (int i = 0; i < US_SENSOR_NUM; i++) { in.dist_mm[i] = dist[i]; in.no_resp[i] = no_resp[i]; }
+        State_Update(&in, &out);
+
+        uint32_t t = now - t_start;
+
+        /* 起動直後の最初の判定：停止中のままであること（電源がすでに ON でも開始しない） */
+        if (first)
+        {
+            first = 0U;
+            StatusLine_Clear();
+            snprintf(g_tx_buf, sizeof(g_tx_buf), "# [%s] right after boot: state = %s (expected STOP)\r\n",
+                     (out.state == STATE_STOP && out.stop_cause == CAUSE_NONE) ? "OK" : "NG",
+                     State_DisplayModeName(out.display_mode));
+            Serial_Print(g_tx_buf);
+        }
+
+        /* 検出あり/なしが変わったとき */
+        if ((int)out.target_detected != prev_detect)
+        {
+            prev_detect = (int)out.target_detected;
+            StatusLine_Clear();
+            snprintf(g_tx_buf, sizeof(g_tx_buf), "# t=%lu ms  target %s  (state = %s)\r\n", (unsigned long)t,
+                     out.target_detected ? "DETECTED (<= 300mm)" : "NOT detected",
+                     State_DisplayModeName(out.display_mode));
+            Serial_Print(g_tx_buf);
+        }
+
+        /* モータ電源が変わったとき */
+        if (in.power_on != prev_power)
+        {
+            StatusLine_Clear();
+            snprintf(g_tx_buf, sizeof(g_tx_buf), "# t=%lu ms  motor power %s\r\n", (unsigned long)t, in.power_on ? "OFF->ON" : "ON->OFF");
+            Serial_Print(g_tx_buf);
+            prev_power = in.power_on;
+        }
+
+        /* 表示モード（状態）が変わったとき：仕様どおりかを判定する */
+        if ((int)out.display_mode != prev_mode)
+        {
+            if (prev_mode >= 0)
+            {
+                StatusLine_Clear();
+                snprintf(g_tx_buf, sizeof(g_tx_buf), "# t=%lu ms  %s -> %s", (unsigned long)t,
+                         State_DisplayModeName((DisplayMode)prev_mode), State_DisplayModeName(out.display_mode));
+                Serial_Print(g_tx_buf);
+                if (out.display_mode == DISP_FOLLOW)
+                {
+                    saw_start = 1U;
+                    Serial_Println(out.target_detected ? "   [OK] started by power OFF->ON, target recognized"
+                                                       : "   [OK] started by power OFF->ON (no target yet: LOST in 1 s)");
+                }
+                else if (out.display_mode == DISP_LOST)
+                {
+                    Serial_Println(saw_start ? "   [OK] no target for 1 s while FOLLOW -> LOST"
+                                             : "   [NG] LOST without a start");
+                }
+                else
+                {
+                    Serial_Println("");
+                }
+            }
+            prev_mode = (int)out.display_mode;
+        }
+
+        if (now - t_print >= HEAD_PRINT_MS * 4U)       /* 200ms ごとに、同じ行を書き換える */
+        {
+            t_print = now;
+            char d[4][8];
+            for (int i = 0; i < US_SENSOR_NUM; i++)
+            {
+                if (no_resp[i])                                                  snprintf(d[i], sizeof(d[i]), "  --");
+                else if (dist[i] <= CFG_DETECT_MAX_MM && dist[i] >= US_RANGE_MIN_MM) snprintf(d[i], sizeof(d[i]), "%4d*", (int)dist[i]);
+                else                                                             snprintf(d[i], sizeof(d[i]), "%4d ", (int)dist[i]);
+            }
+            snprintf(g_tx_buf, sizeof(g_tx_buf),
+                     "\rPOWER %-3s | STATE %-6s | TARGET %-3s | OBSTACLE %-3s | d0%s d1%s d2%s d3%s | X%5d Y%5d   ",
+                     in.power_on ? "ON" : "OFF",
+                     out.state == STATE_FOLLOW ? "FOLLOW" : "STOP",
+                     out.target_detected ? "YES" : "no",
+                     out.obstacle_detected ? "YES" : "no",
+                     d[0], d[1], d[2], d[3],
+                     us.estimated ? (int)us.x_mm : 0, us.estimated ? (int)us.y_mm : 0);
+            Serial_Print(g_tx_buf);
+        }
+    }
+
+    Motor1_Set(0);
+    Motor2_Set(0);
+    EmergencyStop_Enable(0U);
+    EmergencyStop_Clear();
+    StatusLine_Clear();
+    Serial_Println("# Stopped by user ('q').");
+    Serial_Println("[TEST e] Done.");
 }
 
 /* ============================================================
