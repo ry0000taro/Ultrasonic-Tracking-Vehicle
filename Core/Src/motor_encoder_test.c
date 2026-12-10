@@ -17,6 +17,7 @@
   ******************************************************************************
   */
 #include "motor_encoder_test.h"
+#include "drive.h"
 #include "lcd.h"
 #include "emergency_stop.h"
 #include "ultrasonic.h"
@@ -44,8 +45,6 @@ extern TIM_HandleTypeDef htim14;    /* Motor1 IN2 (PA7)（CubeMX 生成） */
 /* ============================================================
    Constants（原本のまま）
    ============================================================ */
-#define PWM_PERIOD      55999UL     /* CubeMX の TIM2/TIM13/TIM14 の Period と同値 */
-#define PWM_DUTY_MAX      100       /* Motor_Set が出せる duty の上限 [%]（ハード上の上限。各テストでさらに絞る） */
 #define UART_TIMEOUT    100U        /* UART transmit timeout [ms] */
 #define ESTOP_TEST_DUTY    20       /* Duty cycle for the emergency stop test [%] */
 #define ENCODER_TEST_DUTY  50       /* Duty cycle for the 2-motor encoder test (menu 4) [%] */
@@ -80,12 +79,6 @@ static uint8_t Serial_ReceiveChar(char *c, uint32_t timeout_ms);
 static uint8_t Serial_WaitEnter(void);
 static uint8_t Serial_IsEnter(char c);
 static uint8_t Serial_ReadNumber(uint32_t *value);
-static void Motor1_Set(int16_t duty_percent);
-static void Motor2_Set(int16_t duty_percent);
-static int32_t Encoder1_Get(void);
-static int32_t Encoder2_Get(void);
-static void Encoder1_Reset(void);
-static void Encoder2_Reset(void);
 
 /* ============================================================
    Entry
@@ -1564,74 +1557,3 @@ static uint8_t Serial_WaitEnter(void)
         if (c == 'q' || c == 'Q') return 0U;
     }
 }
-
-/* ============================================================
-   Motor Control（TB67H450）
-   positive -> forward (IN1=PWM, IN2=0) / negative -> reverse (IN1=0, IN2=PWM) / zero -> coast
-   ============================================================ */
-
-/* duty をクランプし、正転側 CCR / 逆転側 CCR に振り分ける共通処理 */
-static void Motor_Set(TIM_HandleTypeDef *h_in1, uint32_t ch_in1,
-                      TIM_HandleTypeDef *h_in2, uint32_t ch_in2, int16_t duty_percent)
-{
-    if (duty_percent >  PWM_DUTY_MAX) duty_percent =  PWM_DUTY_MAX;
-    if (duty_percent < -PWM_DUTY_MAX) duty_percent = -PWM_DUTY_MAX;
-
-    uint32_t cmp = (uint32_t)((PWM_PERIOD + 1U) * (uint32_t)abs(duty_percent) / 100U);
-
-    __HAL_TIM_SET_COMPARE(h_in1, ch_in1, (duty_percent > 0) ? cmp : 0U);
-    __HAL_TIM_SET_COMPARE(h_in2, ch_in2, (duty_percent < 0) ? cmp : 0U);
-}
-
-/* Motor1: IN1=PA6 (TIM13_CH1), IN2=PA7 (TIM14_CH1) */
-static void Motor1_Set(int16_t duty_percent)
-{
-    Motor_Set(&htim13, TIM_CHANNEL_1, &htim14, TIM_CHANNEL_1, duty_percent);
-}
-
-/* Motor2: IN1=PA1 (TIM2_CH2), IN2=PA0 (TIM2_CH1) */
-static void Motor2_Set(int16_t duty_percent)
-{
-    Motor_Set(&htim2, TIM_CHANNEL_2, &htim2, TIM_CHANNEL_1, duty_percent);
-}
-
-/* ============================================================
-   Encoder Functions（x4 resolution）
-   ============================================================ */
-
-/* 16bit タイマのカウンタは 65535 の次に 0 へ戻る（一周する）。
- * そのまま使うと、境界をまたいだ瞬間に値と差分が大きく飛ぶ。
- * そこで「前回の読み値との差」を一周を考慮して求め、32bit の累積カウントに足していく。
- * 前提: 読み出しの間隔で進むカウントが 32768 未満であること（テストでは 50ms ごとに読むので十分）。 */
-typedef struct
-{
-    TIM_HandleTypeDef *htim;
-    uint16_t last;      /* 前回読んだカウンタ値 */
-    int32_t  total;     /* 累積カウント */
-} EncoderCount;
-
-static EncoderCount s_enc1 = { &htim1, 0U, 0 };
-static EncoderCount s_enc2 = { &htim4, 0U, 0 };
-
-static int32_t Encoder_Get(EncoderCount *e)
-{
-    uint16_t now = (uint16_t)__HAL_TIM_GET_COUNTER(e->htim);
-    e->total += (int16_t)(uint16_t)(now - e->last);     /* 16bit の引き算で一周を吸収し、符号付きにする */
-    e->last   = now;
-    return e->total;
-}
-
-static void Encoder_Reset(EncoderCount *e)
-{
-    __HAL_TIM_SET_COUNTER(e->htim, 0);
-    e->last  = 0U;
-    e->total = 0;
-}
-
-/* Encoder1: TIM1 エンコーダモード */
-static int32_t Encoder1_Get(void)   { return Encoder_Get(&s_enc1); }
-static void    Encoder1_Reset(void) { Encoder_Reset(&s_enc1); }
-
-/* Encoder2: TIM4 エンコーダモード */
-static int32_t Encoder2_Get(void)   { return Encoder_Get(&s_enc2); }
-static void    Encoder2_Reset(void) { Encoder_Reset(&s_enc2); }
