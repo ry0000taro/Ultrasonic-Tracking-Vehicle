@@ -178,7 +178,6 @@ uint8_t FollowService_Step(uint32_t now)
 
   /* 現在速度（窓の長さは SPD_HIST_NUM x 周期） */
   const float mm_per_count[2] = { MM_PER_COUNT_1, MM_PER_COUNT_2 };
-  const int   motor_sign[2]   = { POS_MOTOR1_SIGN, POS_MOTOR2_SIGN };
   int32_t cnt[2] = { Encoder1_Get(), Encoder2_Get() };
   for (uint32_t i = SPD_HIST_NUM - 1U; i > 0U; i--) {
     s_cnt_hist[i][0] = s_cnt_hist[i - 1U][0];
@@ -235,8 +234,8 @@ uint8_t FollowService_Step(uint32_t now)
     s_duty[i] = out;
   }
   /* 毎周期、必ず出す（止めるときも 0 を出す。Motor_Set は緊急停止を見ないので、ここで 0 にする） */
-  Motor1_Set((int16_t)(motor_sign[0] * (int)(s_duty[0] + 0.5f)));
-  Motor2_Set((int16_t)(motor_sign[1] * (int)(s_duty[1] + 0.5f)));
+  Motor1_Set((int16_t)(int)(s_duty[0] + 0.5f));
+  Motor2_Set((int16_t)(int)(s_duty[1] + 0.5f));
 
   /* 直近の値（ログ用） */
   for (int i = 0; i < 4; i++) s_snap.dist_mm[i] = s_us.dist_mm[i];

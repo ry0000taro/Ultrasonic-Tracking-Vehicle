@@ -1123,8 +1123,8 @@ static void Test_PositionControl(void)
             duty[i] = out;
         }
 
-        Motor1_Set((int16_t)(POS_MOTOR1_SIGN * (int)(duty[0] + 0.5f)));
-        Motor2_Set((int16_t)(POS_MOTOR2_SIGN * (int)(duty[1] + 0.5f)));
+        Motor1_Set((int16_t)(int)(duty[0] + 0.5f));
+        Motor2_Set((int16_t)(int)(duty[1] + 0.5f));
 
         snprintf(g_tx_buf, sizeof(g_tx_buf),
                  "%lu,%lu,%ld,%ld,%d,%d\r\n",
@@ -1205,7 +1205,6 @@ static void Test_SpeedControl(void)
     Encoder2_Reset();
 
     const float mm_per_count[2] = { MM_PER_COUNT_1, MM_PER_COUNT_2 };
-    const int   motor_sign[2]   = { POS_MOTOR1_SIGN, POS_MOTOR2_SIGN };
 
     /* 速度は、SPD_WINDOW_MS 前のカウントとの差から求める（1 カウントの数え誤差を小さくするため、窓を長めにとる） */
     int32_t  cnt_hist[SPD_HIST_NUM][2];
@@ -1319,8 +1318,8 @@ static void Test_SpeedControl(void)
             if (out > SPD_DUTY_MAX)        out = SPD_DUTY_MAX;
             duty[i] = out;
         }
-        Motor1_Set((int16_t)(motor_sign[0] * (int)(duty[0] + 0.5f)));
-        Motor2_Set((int16_t)(motor_sign[1] * (int)(duty[1] + 0.5f)));
+        Motor1_Set((int16_t)(int)(duty[0] + 0.5f));
+        Motor2_Set((int16_t)(int)(duty[1] + 0.5f));
 
         if (raw_n < SPD_RAW_NUM)                                        /* 毎周期の生データを RAM にためる（表示は停止後） */
         {
@@ -1436,7 +1435,6 @@ static void Test_HeadingControl(void)
 
     const HeadParam hp = { HEAD_DEAD_RAD, HEAD_K_THETA, HEAD_DIFF_MAX, HEAD_THETA_MAX };
     const float mm_per_count[2] = { MM_PER_COUNT_1, MM_PER_COUNT_2 };
-    const int   motor_sign[2]   = { POS_MOTOR1_SIGN, POS_MOTOR2_SIGN };
 
     SpeedCtrl ctrl[2];
     SpeedCtrl_Init(&ctrl[0], SPD_KP, SPD_KI, SPD_INTEG_MAX);
@@ -1576,8 +1574,8 @@ static void Test_HeadingControl(void)
         }
         if (drive)
         {
-            Motor1_Set((int16_t)(motor_sign[0] * (int)(duty[0] + 0.5f)));
-            Motor2_Set((int16_t)(motor_sign[1] * (int)(duty[1] + 0.5f)));
+            Motor1_Set((int16_t)(int)(duty[0] + 0.5f));
+            Motor2_Set((int16_t)(int)(duty[1] + 0.5f));
         }
 
         if (now - t_print >= HEAD_PRINT_MS)
