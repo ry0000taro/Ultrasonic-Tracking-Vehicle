@@ -99,6 +99,41 @@ static void test_position_p(void)
   CHECK_NEAR(PosCtrl_Update(&p, 10.0f), 2.0f, 1e-4);
 }
 
+static void test_position_pid_terms(void)
+{
+  PosCtrl p;
+  PosCtrl_InitPID(&p, 0.2f, 0.1f, 0.02f, 10.0f, 100.0f, 0.05f);
+
+  /* 1 回目：積分 = 50 × 0.05 = 2.5、微分は前回がないので 0 */
+  CHECK_NEAR(PosCtrl_UpdatePID(&p, 50.0f, 0.05f), 0.2 * 50.0 + 0.1 * 2.5, 1e-4);
+
+  /* 2 回目：偏差 50 → 40（-200 mm/s）。alpha = 0.05 / 0.1 = 0.5 → d_filt = -100。積分 = 2.5 + 2 = 4.5 */
+  CHECK_NEAR(PosCtrl_UpdatePID(&p, 40.0f, 0.05f), 0.2 * 40.0 + 0.1 * 4.5 + 0.02 * (-100.0), 1e-4);
+
+  PosCtrl_Reset(&p);                                           /* Reset で積分も微分の履歴も消える */
+  CHECK_NEAR(PosCtrl_UpdatePID(&p, 0.0f, 0.05f), 0.0f, 1e-9);
+}
+
+static void test_position_pid_integral_zone_and_clamp(void)
+{
+  PosCtrl p;
+  PosCtrl_InitPID(&p, 0.0f, 0.1f, 0.0f, 10.0f, 100.0f, 0.05f);   /* I だけを見る */
+  for (int i = 0; i < 100; i++) (void)PosCtrl_UpdatePID(&p, 300.0f, 0.05f);   /* 遠い（zone の外）→ たまらない */
+  CHECK_NEAR(p.integ, 0.0f, 1e-9);
+
+  float out = 0.0f;
+  for (int i = 0; i < 10000; i++) out = PosCtrl_UpdatePID(&p, 100.0f, 0.05f);  /* zone の内側 → たまるが、上限で止まる */
+  CHECK_NEAR(out, 10.0f, 1e-3);
+}
+
+static void test_position_p_api_unchanged_by_pid_fields(void)
+{
+  PosCtrl p;
+  PosCtrl_Init(&p, 0.2f);                                      /* ki = kd = 0 の P 制御 */
+  CHECK_NEAR(PosCtrl_UpdatePID(&p, 100.0f, 0.05f), 20.0f, 1e-4);
+  CHECK_NEAR(PosCtrl_UpdatePID(&p, 50.0f, 0.05f), 10.0f, 1e-4);
+}
+
 int main(void)
 {
   RUN(test_pi_output_is_kp_e_plus_ki_integral);
@@ -109,5 +144,8 @@ int main(void)
   RUN(test_derivative_term);
   RUN(test_kd_zero_is_pi);
   RUN(test_position_p);
+  RUN(test_position_pid_terms);
+  RUN(test_position_pid_integral_zone_and_clamp);
+  RUN(test_position_p_api_unchanged_by_pid_fields);
   return REPORT();
 }

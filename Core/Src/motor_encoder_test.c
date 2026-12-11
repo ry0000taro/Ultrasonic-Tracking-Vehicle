@@ -1082,10 +1082,10 @@ static void Test_PositionControl(void)
     Serial_Print(g_tx_buf);
     if (!Serial_WaitEnter()) { Serial_Println("Cancelled."); return; }
 
-    /* 左右それぞれに制御器を持つ（今は同じ P ゲイン） */
+    /* 左右それぞれに制御器を持つ（今は同じ PID ゲイン） */
     PosCtrl ctrl[2];
-    PosCtrl_Init(&ctrl[0], POS_KP);
-    PosCtrl_Init(&ctrl[1], POS_KP);
+    PosCtrl_InitPID(&ctrl[0], POS_KP, POS_KI, POS_KD, POS_INTEG_MAX, POS_INTEG_ZONE_MM, POS_D_TAU_S);
+    PosCtrl_InitPID(&ctrl[1], POS_KP, POS_KI, POS_KD, POS_INTEG_MAX, POS_INTEG_ZONE_MM, POS_D_TAU_S);
 
     Encoder1_Reset();
     Encoder2_Reset();
@@ -1119,8 +1119,14 @@ static void Test_PositionControl(void)
                 continue;
             }
 
-            float out = PosCtrl_Update(&ctrl[i], error);            /* 偏差 → 操作量 [%] */
+            float out    = PosCtrl_UpdatePID(&ctrl[i], error, (float)POS_LOOP_MS / 1000.0f);   /* 偏差 → 操作量 [%]（制御周期は締め切り方式で一定） */
+            float i_term = ctrl[i].ki * ctrl[i].integ;
+            /* 最小 duty は P と D の分にだけかける。積分の分は、その上に足す。
+             * 積分を含めてから下限をかけると、P が小さい終盤では積分がいくらたまっても duty が下限のままで、
+             * 手前で止まった車輪を押し込めない */
+            out -= i_term;
             if (out < POS_DUTY_MIN)               out = POS_DUTY_MIN;
+            out += i_term;
             if (HAL_GetTick() - t_start < POS_KICK_MS && out < POS_KICK_DUTY)
                 out = POS_KICK_DUTY;                                /* 始動時だけ強めに出して、静止摩擦に勝つ */
             if (out > POS_DUTY_MAX)               out = POS_DUTY_MAX;
