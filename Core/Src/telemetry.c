@@ -9,8 +9,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#define TEL_MAX_LINE 64   /* 受け付ける 1 行の最大長（\r\n を除く） */
-
 static const char *mode_name(DisplayMode m)
 {
   switch (m) {
@@ -39,6 +37,43 @@ static int hex_val(char c)
   if (c >= 'A' && c <= 'F') return c - 'A' + 10;
   if (c >= 'a' && c <= 'f') return c - 'a' + 10;
   return -1;
+}
+
+void Telemetry_RxInit(TelRx *rx)
+{
+  rx->len = 0U;
+  rx->overflow = 0U;
+  rx->buf[0] = '\0';
+}
+
+const char *Telemetry_RxFeed(TelRx *rx, char c)
+{
+  if (c == '$') {                           /* 行の始まり。途中の内容は捨てて始め直す */
+    rx->len = 1U;
+    rx->overflow = 0U;
+    rx->buf[0] = '$';
+    return NULL;
+  }
+  if (rx->len == 0U) return NULL;           /* '$' を見る前の文字は捨てる */
+
+  if (c == '\n') {
+    const char *line = NULL;
+    if (!rx->overflow) {
+      rx->buf[rx->len] = '\0';
+      line = rx->buf;
+    }
+    rx->len = 0U;                           /* 返した行は、次の Feed まで有効（buf は書き換えない） */
+    rx->overflow = 0U;
+    return line;
+  }
+
+  if (rx->overflow) return NULL;
+  if (rx->len >= TEL_MAX_LINE + 1) {        /* '\r' の 1 文字ぶんの余裕を持たせて、それを超えたら捨てる */
+    rx->overflow = 1U;
+    return NULL;
+  }
+  rx->buf[rx->len++] = c;
+  return NULL;
 }
 
 uint8_t Telemetry_Checksum(const char *body, size_t len)

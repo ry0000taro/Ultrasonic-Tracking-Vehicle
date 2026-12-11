@@ -166,6 +166,85 @@ static void test_parse_too_long_line_is_rejected(void)
   CHECK(Telemetry_ParseCommand(line) == TEL_CMD_NONE);
 }
 
+/* 文字列を 1 文字ずつ渡し、最後に返った行（なければ NULL）を返す。途中で行が返ったら count を増やす */
+static const char *feed_str(TelRx *rx, const char *s, int *count)
+{
+  const char *last = NULL;
+  for (; *s; s++) {
+    const char *l = Telemetry_RxFeed(rx, *s);
+    if (l) { last = l; if (count) (*count)++; }
+  }
+  return last;
+}
+
+static void test_rx_assembles_one_line(void)
+{
+  TelRx rx; Telemetry_RxInit(&rx);
+  CHECK(feed_str(&rx, "$CMD,STOP*7E", NULL) == NULL);          /* 改行まではそろわない */
+  const char *l = Telemetry_RxFeed(&rx, '\n');
+  CHECK(l != NULL);
+  CHECK(l != NULL && strcmp(l, "$CMD,STOP*7E") == 0);
+  CHECK(l != NULL && Telemetry_ParseCommand(l) == TEL_CMD_STOP);
+}
+
+static void test_rx_crlf_is_accepted_by_parser(void)
+{
+  TelRx rx; Telemetry_RxInit(&rx);
+  const char *l = feed_str(&rx, "$CMD,STOP*7E\r\n", NULL);
+  CHECK(l != NULL);
+  CHECK(l != NULL && Telemetry_ParseCommand(l) == TEL_CMD_STOP);   /* 末尾の \r が付いていても通る */
+}
+
+static void test_rx_ignores_garbage_before_dollar(void)
+{
+  TelRx rx; Telemetry_RxInit(&rx);
+  CHECK(feed_str(&rx, "xx\n\r\n", NULL) == NULL);              /* $ を見る前の文字・単独の改行は捨てる */
+  const char *l = feed_str(&rx, "abc$CMD,STOP*7E\n", NULL);
+  CHECK(l != NULL && Telemetry_ParseCommand(l) == TEL_CMD_STOP);
+}
+
+static void test_rx_dollar_restarts_a_broken_line(void)
+{
+  TelRx rx; Telemetry_RxInit(&rx);
+  const char *l = feed_str(&rx, "$CMD,ST$CMD,STOP*7E\n", NULL);   /* 途中で切れた行のあとに、正しい行 */
+  CHECK(l != NULL && strcmp(l, "$CMD,STOP*7E") == 0);
+}
+
+static void test_rx_two_lines_in_a_row(void)
+{
+  TelRx rx; Telemetry_RxInit(&rx);
+  int count = 0;
+  const char *l = feed_str(&rx, "$CMD,GO*00\n$CMD,STOP*7E\n", &count);
+  CHECK(count == 2);
+  CHECK(l != NULL && Telemetry_ParseCommand(l) == TEL_CMD_STOP);
+}
+
+static void test_rx_too_long_line_is_dropped_and_recovers(void)
+{
+  TelRx rx; Telemetry_RxInit(&rx);
+  char big[200];
+  memset(big, 'A', sizeof(big));
+  big[0] = '$';
+  big[sizeof(big) - 1] = '\0';
+  int count = 0;
+  CHECK(feed_str(&rx, big, &count) == NULL);
+  CHECK(Telemetry_RxFeed(&rx, '\n') == NULL);                  /* 長すぎる行は返さない */
+  const char *l = feed_str(&rx, "$CMD,STOP*7E\n", NULL);       /* そのあとの正しい行は受け取れる */
+  CHECK(l != NULL && Telemetry_ParseCommand(l) == TEL_CMD_STOP);
+}
+
+static void test_rx_max_length_line_is_accepted(void)
+{
+  TelRx rx; Telemetry_RxInit(&rx);
+  char line[TEL_MAX_LINE + 4];
+  memset(line, 'A', TEL_MAX_LINE);
+  line[0] = '$';
+  line[TEL_MAX_LINE] = '\r';
+  line[TEL_MAX_LINE + 1] = '\n';
+  line[TEL_MAX_LINE + 2] = '\0';                               /* 本体 TEL_MAX_LINE-1 文字 + \r\n */
+  CHECK(feed_str(&rx, line, NULL) != NULL);
+}
+
 int main(void)
 {
   RUN(test_checksum_known_values);
@@ -180,5 +259,12 @@ int main(void)
   RUN(test_parse_rejects_invalid);
   RUN(test_parse_unknown_command_with_valid_checksum_is_none);
   RUN(test_parse_too_long_line_is_rejected);
+  RUN(test_rx_assembles_one_line);
+  RUN(test_rx_crlf_is_accepted_by_parser);
+  RUN(test_rx_ignores_garbage_before_dollar);
+  RUN(test_rx_dollar_restarts_a_broken_line);
+  RUN(test_rx_two_lines_in_a_row);
+  RUN(test_rx_too_long_line_is_dropped_and_recovers);
+  RUN(test_rx_max_length_line_is_accepted);
   return REPORT();
 }

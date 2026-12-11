@@ -29,6 +29,24 @@ typedef enum {
   TEL_CMD_STOP        /* 停止 */
 } TelCmd;
 
+#define TEL_MAX_LINE 64   /* 受け付ける 1 行の最大長（\r\n を除く） */
+
+/** 受信した文字を 1 行にまとめるための作業領域。Telemetry_RxInit で初期化して使う。 */
+typedef struct {
+  char    buf[TEL_MAX_LINE + 3];
+  uint8_t len;        /* 溜まっている文字数。0 は「'$' をまだ見ていない」 */
+  uint8_t overflow;   /* 1: 長すぎる行。次の '\n' まで捨てる */
+} TelRx;
+
+void Telemetry_RxInit(TelRx *rx);
+
+/** 受信した 1 文字を渡す。'\n' で行がそろったら、その行（NUL 終端。'$' から。末尾に '\r' が付くことがある）の先頭を返す。
+ *  まだそろわないときは NULL。返した行は、次に Telemetry_RxFeed を呼ぶまで有効。
+ *  - '$' が来たら、途中の内容を捨てて、そこから始め直す（ゴミ文字のあとでも復帰できる）。
+ *  - '$' を見る前の文字（途中から受け始めた場合や、単独の改行）は捨てる。
+ *  - TEL_MAX_LINE を超える行は、次の '\n' まで捨てる。 */
+const char *Telemetry_RxFeed(TelRx *rx, char c);
+
 /** body（'$' と '*' の間の文字）の XOR。 */
 uint8_t Telemetry_Checksum(const char *body, size_t len);
 

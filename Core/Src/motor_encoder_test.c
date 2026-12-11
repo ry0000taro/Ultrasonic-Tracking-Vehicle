@@ -635,6 +635,84 @@ static uint8_t Serial_QuitPressed(void)
 }
 
 /* ============================================================
+   追従ループ中の受信（Issue #64。Android 画面からの $CMD,STOP と、'q'）
+   ポーリング（Serial_QuitPressed）は DR が 1 文字分なので、テレメトリの送信（約 4ms）や液晶の描画（約 0.12 秒）
+   のあいだに届いた文字を取りこぼす。そこで追従ループの間だけ、1 文字ずつ受ける割り込み受信を使い、
+   リングバッファに溜める。ループが終わったら止めて、メニューのポーリング受信に戻す。
+   ============================================================ */
+#define FOLLOW_RX_BUF_SIZE 64U                      /* 2 のべき乗でなくてよい。満杯なら、新しい文字を捨てる */
+
+static volatile uint8_t  s_rx_buf[FOLLOW_RX_BUF_SIZE];
+static volatile uint32_t s_rx_head = 0U;            /* 割り込みが書く */
+static volatile uint32_t s_rx_tail = 0U;            /* メインが読む */
+static volatile uint8_t  s_rx_active = 0U;          /* 1: 割り込み受信中 */
+static uint8_t           s_rx_byte = 0U;            /* HAL_UART_Receive_IT の受け取り先 */
+
+static void Follow_RxStart(void)
+{
+    s_rx_head = 0U;
+    s_rx_tail = 0U;
+    (void)huart2.Instance->SR;                      /* 残っているオーバーランや受信済みの文字を捨てる（SR → DR の順に読む） */
+    (void)huart2.Instance->DR;
+    s_rx_active = 1U;
+    (void)HAL_UART_Receive_IT(&huart2, &s_rx_byte, 1U);
+}
+
+static void Follow_RxStop(void)
+{
+    s_rx_active = 0U;
+    (void)HAL_UART_AbortReceive(&huart2);
+}
+
+/* 1 文字取り出す。なければ 0 */
+static uint8_t Follow_RxPop(char *c)
+{
+    if (s_rx_tail == s_rx_head) return 0U;
+    *c = (char)s_rx_buf[s_rx_tail];
+    s_rx_tail = (s_rx_tail + 1U) % FOLLOW_RX_BUF_SIZE;
+    return 1U;
+}
+
+/* 1 文字受信できたときの割り込み（HAL_UART_IRQHandler から呼ばれる）。溜めて、次の 1 文字の受信を始める */
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+    if (huart->Instance != USART2 || !s_rx_active) return;
+    uint32_t next = (s_rx_head + 1U) % FOLLOW_RX_BUF_SIZE;
+    if (next != s_rx_tail)                          /* 満杯のときは捨てる */
+    {
+        s_rx_buf[s_rx_head] = s_rx_byte;
+        s_rx_head = next;
+    }
+    (void)HAL_UART_Receive_IT(&huart2, &s_rx_byte, 1U);
+}
+
+/* 受信エラー（オーバーランなど）で HAL は受信を止めてしまうので、続けて受けられるよう始め直す */
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+    if (huart->Instance != USART2 || !s_rx_active) return;
+    __HAL_UART_CLEAR_OREFLAG(huart);
+    (void)HAL_UART_Receive_IT(&huart2, &s_rx_byte, 1U);
+}
+
+/* 停止の要求があれば 1 を返す。tel=0 は従来どおり、'q' だけをポーリングで見る。
+ * tel=1 は、リングバッファの文字を全部読み、'q' か、正しい $CMD,STOP の行があれば 1。
+ * by_cmd には、コマンドで止まったときだけ 1 を書く。 */
+static uint8_t Follow_StopRequested(uint8_t tel, TelRx *rx, uint8_t *by_cmd)
+{
+    if (!tel) return Serial_QuitPressed();
+
+    uint8_t stop = 0U;
+    char c;
+    while (Follow_RxPop(&c))
+    {
+        if (c == 'q' || c == 'Q') { stop = 1U; continue; }
+        const char *line = Telemetry_RxFeed(rx, c);
+        if (line != NULL && Telemetry_ParseCommand(line) == TEL_CMD_STOP) { stop = 1U; *by_cmd = 1U; }
+    }
+    return stop;
+}
+
+/* ============================================================
    追従の実行ループ（メニュー c と d で共通）。追従の中身は follow_service.c。
    ここは、周期の時刻待ち、'q' での中断、シリアルへの出力だけを受け持つ。
    lcd=1 のときは、表示モードが変わった周期に液晶を描く（約 0.12 秒、制御が止まる。止める前にモータは 0 にしてある）。
@@ -669,16 +747,20 @@ static void Follow_RunLoop(uint8_t drive, uint8_t lcd, uint8_t csv, uint8_t tel)
     uint32_t t_print = t_start;
     uint32_t t_tel   = t_start;
     uint8_t  stopped = 0U;
+    uint8_t  by_cmd  = 0U;
     int      last_mode = -1;
+    TelRx    rx;
+    Telemetry_RxInit(&rx);
+    if (tel) Follow_RxStart();
 
     while (1)
     {
         t_next += CFG_STATE_LOOP_MS;
         while ((int32_t)(HAL_GetTick() - t_next) < 0)
         {
-            if (Serial_QuitPressed()) stopped = 1U;
+            if (Follow_StopRequested(tel, &rx, &by_cmd)) stopped = 1U;
         }
-        if (Serial_QuitPressed()) stopped = 1U;     /* 周期が遅れて待ちに入らなかったときも、毎周期かならず 1 回は確認する */
+        if (Follow_StopRequested(tel, &rx, &by_cmd)) stopped = 1U;     /* 周期が遅れて待ちに入らなかったときも、毎周期かならず 1 回は確認する */
         if (stopped) break;
 
         uint32_t now = HAL_GetTick();
@@ -714,7 +796,8 @@ static void Follow_RunLoop(uint8_t drive, uint8_t lcd, uint8_t csv, uint8_t tel)
     }
 
     FollowService_Stop();
-    Serial_Println("# Stopped by user ('q').");
+    if (tel) Follow_RxStop();
+    Serial_Println(by_cmd ? "# Stopped by the STOP command." : "# Stopped by user ('q').");
 }
 
 /* ============================================================
