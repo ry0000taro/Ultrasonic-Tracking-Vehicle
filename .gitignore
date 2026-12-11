@@ -21,3 +21,6 @@ RemoteSystemsTempFiles/
 # OS
 Thumbs.db
 .DS_Store
+
+# make でのビルド出力（Makefile）
+build/
