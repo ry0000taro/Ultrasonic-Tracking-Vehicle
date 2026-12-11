@@ -66,8 +66,12 @@ typedef struct
     int      dir;       /* +1 / -1。前進で正になるようにする */
 } EncoderCount;
 
-static EncoderCount s_enc1 = { &htim1, 0U, 0, ENCODER1_DIR };
-static EncoderCount s_enc2 = { &htim4, 0U, 0, ENCODER2_DIR };
+/* 実機では Motor1 の車輪を TIM4 が、Motor2 の車輪を TIM1 が測っていた（Test 6 の CSV で、
+ * Motor1 を回すと Enc2 が増え、Enc1 は Motor2 の車輪の動きだけを拾っていた。2026-12-11）。
+ * そこで Encoder1 = TIM4、Encoder2 = TIM1 と、モータに合わせて割り当てる。
+ * 向きの補正（ENCODER*_DIR）は測ったタイマに付いた値なので、タイマと一緒に動かす。 */
+static EncoderCount s_enc1 = { &htim4, 0U, 0, ENCODER2_DIR };
+static EncoderCount s_enc2 = { &htim1, 0U, 0, ENCODER1_DIR };
 
 static int32_t Encoder_Get(EncoderCount *e)
 {
