@@ -15,6 +15,8 @@
   * 障害物停止（D-05、D-15）: 内側センサ（1、2）の近い方が CFG_OBSTACLE_STOP_MM 以下になったら
   * obstacle_stop=1、CFG_OBSTACLE_RESUME_MM を超えたら 0。状態は追従中のまま。
   * 見失いと障害物の判定は追従中だけ行う（SOFT-11）。
+  * 対象検出（StateOut.target_detected）と障害物の検出（StateOut.obstacle_detected。瞬時値）は、停止中も含めて
+  * 毎周期更新する（開始前に認識できているかを見るため）。
   ******************************************************************************
   */
 #ifndef STATE_MANAGER_H
