@@ -87,6 +87,8 @@
 #define SPD_TARGET_MAX_MMPS 60      /* 入力できる目標速度の上限 [mm/s]。暫定：duty 90% で約 63 mm/s までしか出なかったため。MM_PER_COUNT を実測してから見直す（設計書は最大 0.5 m/s） */
 #define SPD_KP              0.05f   /* 比例ゲイン [duty % / (mm/s)]（仮） */
 #define SPD_KI              1.00f   /* 積分ゲイン [duty % / (mm/s·s)]（仮）。0.30 では目標へ約 5 秒かかり遅かったため上げた */
+#define SPD_KD              0.005f  /* 微分ゲイン [duty % / (mm/s^2)]（仮）。0 にすると PI 制御に戻る。揺れ（約 0.5 秒周期、±10 mm/s）を抑えるための初期値 */
+#define SPD_D_TAU_S         0.05f   /* 微分のローパス時定数 [s]（仮）。速度の窓（50 ms）と同程度 */
 #define SPD_INTEG_MAX       90.0f   /* 積分項の上限 [duty %]（仮）。500 mm/s で走り続けるのに必要な duty（約 70〜80 %）を積分項が出せる大きさ */
 #define SPD_DUTY_MAX        90.0f   /* 速度制御テストで出す duty の上限 [%]。500 mm/s は無負荷で約 70 %、荷重で約 80 % 必要（設計書）。100 %まで使い切らず余裕を残す */
 #define SPD_ACCEL_MMPS2     CFG_ACCEL_MAX_MMPS2 /* 目標速度の加速の制限 [mm/s^2]（0.3 m/s^2） */

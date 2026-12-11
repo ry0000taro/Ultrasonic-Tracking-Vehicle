@@ -80,8 +80,8 @@ int FollowService_Init(uint8_t drive, uint8_t lcd, uint8_t *ok_mask)
   s_hp = (HeadParam){ HEAD_DEAD_RAD, HEAD_K_THETA, HEAD_DIFF_MAX, HEAD_THETA_MAX };
   s_fp = (FollowParam){ CFG_FOLLOW_DIST_MM, CFG_FOLLOW_DEADBAND_MM, FOLLOW_KP, CFG_SPEED_MAX_MMPS };
 
-  SpeedCtrl_Init(&s_ctrl[0], SPD_KP, SPD_KI, SPD_INTEG_MAX);
-  SpeedCtrl_Init(&s_ctrl[1], SPD_KP, SPD_KI, SPD_INTEG_MAX);
+  SpeedCtrl_Init(&s_ctrl[0], SPD_KP, SPD_KI, SPD_KD, SPD_INTEG_MAX, SPD_D_TAU_S);
+  SpeedCtrl_Init(&s_ctrl[1], SPD_KP, SPD_KI, SPD_KD, SPD_INTEG_MAX, SPD_D_TAU_S);
   reset_control();
 
   TargetEst_Reset(HEAD_INIT_Y_MM);

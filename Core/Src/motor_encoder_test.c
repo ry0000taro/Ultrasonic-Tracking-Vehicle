@@ -1198,8 +1198,8 @@ static void Test_SpeedControl(void)
 
     /* 左右それぞれに制御器を持つ（今は同じゲイン） */
     SpeedCtrl ctrl[2];
-    SpeedCtrl_Init(&ctrl[0], SPD_KP, SPD_KI, SPD_INTEG_MAX);
-    SpeedCtrl_Init(&ctrl[1], SPD_KP, SPD_KI, SPD_INTEG_MAX);
+    SpeedCtrl_Init(&ctrl[0], SPD_KP, SPD_KI, SPD_KD, SPD_INTEG_MAX, SPD_D_TAU_S);
+    SpeedCtrl_Init(&ctrl[1], SPD_KP, SPD_KI, SPD_KD, SPD_INTEG_MAX, SPD_D_TAU_S);
 
     Encoder1_Reset();
     Encoder2_Reset();
@@ -1437,8 +1437,8 @@ static void Test_HeadingControl(void)
     const float mm_per_count[2] = { MM_PER_COUNT_1, MM_PER_COUNT_2 };
 
     SpeedCtrl ctrl[2];
-    SpeedCtrl_Init(&ctrl[0], SPD_KP, SPD_KI, SPD_INTEG_MAX);
-    SpeedCtrl_Init(&ctrl[1], SPD_KP, SPD_KI, SPD_INTEG_MAX);
+    SpeedCtrl_Init(&ctrl[0], SPD_KP, SPD_KI, SPD_KD, SPD_INTEG_MAX, SPD_D_TAU_S);
+    SpeedCtrl_Init(&ctrl[1], SPD_KP, SPD_KI, SPD_KD, SPD_INTEG_MAX, SPD_D_TAU_S);
     TargetEst_Reset(HEAD_INIT_Y_MM);
     Encoder1_Reset();
     Encoder2_Reset();
