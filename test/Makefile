@@ -15,13 +15,14 @@ SRC    := ../Core/Src
 BUILD  := build
 
 TESTS := test_state_manager test_follow_controller test_heading_controller \
-         test_speed_controller test_target_estimator
+         test_speed_controller test_target_estimator test_telemetry
 
 test_state_manager_SRCS    := state_manager.c
 test_follow_controller_SRCS := follow_controller.c position_controller.c
 test_heading_controller_SRCS := heading_controller.c
 test_speed_controller_SRCS := speed_controller.c position_controller.c
 test_target_estimator_SRCS := target_estimator.c
+test_telemetry_SRCS := telemetry.c
 
 .PHONY: test build clean
 test: build
