@@ -30,6 +30,7 @@
 #include "follow_controller.h"
 #include "heading_controller.h"
 #include "target_estimator.h"
+#include "telemetry.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -638,8 +639,12 @@ static uint8_t Serial_QuitPressed(void)
    ここは、周期の時刻待ち、'q' での中断、シリアルへの出力だけを受け持つ。
    lcd=1 のときは、表示モードが変わった周期に液晶を描く（約 0.12 秒、制御が止まる。止める前にモータは 0 にしてある）。
    csv=1 のときは、毎周期の値を CSV で出す（調整用）。csv=0 のときは、表示モードが変わったときの 1 行だけ。
+   tel=1 のときは、TELEMETRY_PERIOD_MS ごとに状態を $ST,... の 1 行で出す（Android 表示用。Issue #64）。
+   送信はブロッキング（約 48 文字 ≒ 4ms）。メニューの出力と衝突しないことを優先した。
    ============================================================ */
-static void Follow_RunLoop(uint8_t drive, uint8_t lcd, uint8_t csv)
+#define TELEMETRY_PERIOD_MS 100U
+
+static void Follow_RunLoop(uint8_t drive, uint8_t lcd, uint8_t csv, uint8_t tel)
 {
     uint8_t ok_mask = 0U;
     int check = FollowService_Init(drive, lcd, &ok_mask);
@@ -662,6 +667,7 @@ static void Follow_RunLoop(uint8_t drive, uint8_t lcd, uint8_t csv)
     uint32_t t_start = HAL_GetTick();
     uint32_t t_next  = t_start;
     uint32_t t_print = t_start;
+    uint32_t t_tel   = t_start;
     uint8_t  stopped = 0U;
     int      last_mode = -1;
 
@@ -699,6 +705,12 @@ static void Follow_RunLoop(uint8_t drive, uint8_t lcd, uint8_t csv)
                      (int)(f->duty[0] + 0.5f), (int)(f->duty[1] + 0.5f));
             Serial_Print(g_tx_buf);
         }
+
+        if (tel && (now - t_tel >= TELEMETRY_PERIOD_MS))
+        {
+            t_tel = now;                            /* 前回の送信から 100ms 以上たったときだけ（液晶で止まったあとも連続で送らない） */
+            if (Telemetry_Format(f, g_tx_buf, sizeof(g_tx_buf)) > 0) Serial_Print(g_tx_buf);
+        }
     }
 
     FollowService_Stop();
@@ -729,7 +741,7 @@ static void Test_FollowControl(void)
         if (Serial_IsEnter(c))    { drive = 1U; break; }
     }
 
-    Follow_RunLoop(drive, 0U, 1U);
+    Follow_RunLoop(drive, 0U, 1U, 0U);
     Serial_Println("[TEST c] Done.");
 }
 
@@ -748,7 +760,7 @@ static void Test_Production(void)
 
     if (!Serial_WaitEnter()) { Serial_Println("Cancelled."); return; }
 
-    Follow_RunLoop(1U, 1U, 0U);
+    Follow_RunLoop(1U, 1U, 0U, 1U);
     Serial_Println("[RUN d] Done.");
 }
 
