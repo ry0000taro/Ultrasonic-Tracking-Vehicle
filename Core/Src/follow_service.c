@@ -141,6 +141,9 @@ uint8_t FollowService_Step(uint32_t now)
 
   s_in.power_on = EmergencyStop_PowerOn();
   s_in.now_ms   = now;
+  s_in.est_valid = (uint8_t)(s_us.estimated ? 1U : 0U);
+  s_in.x_mm      = s_us.x_mm;
+  s_in.y_mm      = s_us.y_mm;
   for (int i = 0; i < US_SENSOR_NUM; i++) { s_in.dist_mm[i] = dist[i]; s_in.no_resp[i] = no_resp[i]; }
   State_Update(&s_in, &s_st);
   if (s_prev_state == STATE_STOP && s_st.state == STATE_FOLLOW) EmergencyStop_Clear();   /* 追従の開始で、ラッチを解除する */
