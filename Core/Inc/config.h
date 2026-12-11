@@ -29,6 +29,16 @@
 #define CFG_DETECT_MAX_MM       300.0f  /* 対象を検出したとみなす距離の上限。見失い判定にも使う（US-03） */
 #define CFG_LOST_TIME_MS        1000U   /* 4個とも検出できない状態がこれだけ続いたら停止（R42、SOFT-06） */
 
+/* 周期（Notion「関数一覧」7章。SOFT-13 で実行コンテキストを決めるまでは、メインループで回す） */
+#define CFG_STATE_LOOP_MS       10U     /* 状態管理・見失い・障害物の判定・ブザーの周期 [ms] */
+#define CFG_DISPLAY_LOOP_MS     100U    /* 液晶の表示モード確認の周期 [ms]（描くのは変化したときだけ。LCD-06） */
+
+/* ブザー（R44、BZ-02〜BZ-04）。障害物停止の値は仮（D-10：実機で聞いて決める） */
+#define CFG_BUZZER_STOP_ON_MS       1000U   /* 停止中（見失い・緊急停止を含む）：ON の時間 */
+#define CFG_BUZZER_STOP_OFF_MS      1000U   /* 同：OFF の時間 */
+#define CFG_BUZZER_OBSTACLE_ON_MS   2000U   /* 障害物停止：ON の時間（停止中より遅い） */
+#define CFG_BUZZER_OBSTACLE_OFF_MS  2000U   /* 同：OFF の時間 */
+
 /* ============================================================
    2. 走行速度・直進距離（R28、R29、SOFT-07、SOFT-09）
    ============================================================ */

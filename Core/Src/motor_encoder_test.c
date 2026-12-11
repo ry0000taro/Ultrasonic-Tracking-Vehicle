@@ -23,6 +23,8 @@
 #include "position_controller.h"
 #include "speed_controller.h"
 #include "config.h"
+#include "state_manager.h"
+#include "notify.h"
 #include "heading_controller.h"
 #include "target_estimator.h"
 #include <stdio.h>
@@ -62,6 +64,7 @@ static void Test_Motors_Encoders(void);
 static void Test_PositionControl(void);
 static void Test_SpeedControl(void);
 static void Test_HeadingControl(void);
+static void Test_StateManagement(void);
 static void Test_Encoder_Monitor(void);
 static void Test_Buzzer(void);
 static void Test_Lcd(void);
@@ -111,8 +114,10 @@ void MotorEncoderTest_Run(void)
                 case '9': Test_Lcd();               break;
                 case 'a':
                 case 'A': Test_HeadingControl();    break;
+                case 'b':
+                case 'B': Test_StateManagement();   break;
                 default:
-                    Serial_Println("[!] Invalid input. Enter 1-9 or a.");
+                    Serial_Println("[!] Invalid input. Enter 1-9, a or b.");
                     break;
             }
             Print_Menu();
@@ -173,8 +178,9 @@ static void Print_Menu(void)
     Serial_Println(" 6 : Speed control (enter target speed, Motor1 + Motor2)");
     Serial_Println(" 7 : Encoder monitor (no motor, rotate by hand)");
     Serial_Println(" 8 : Buzzer test (PB10)");
-    Serial_Println(" 9 : LCD test (color fill, then STOP / FOLLOW / ERROR)");
+    Serial_Println(" 9 : LCD test (color fill, then STOP / FOLLOW / OBSTACLE / LOST / ESTOP)");
     Serial_Println(" a : Heading control (ultrasonic -> theta -> left/right speed, Motor1 + Motor2)");
+    Serial_Println(" b : State management (ultrasonic + motor power switch -> LCD + buzzer, motors OFF)");
     Serial_Println("------------------------------------------------");
     Serial_Print  (" Enter number > ");
 }
@@ -462,7 +468,7 @@ static void Test_Ultrasonic(void)
 
 /* ============================================================
    Test 9: LCD test（MSP2807。CS=PB12, RESET=PA10, DC/RS=PB14, SCK=PB13, SDI=PB15）
-   単色(赤→緑→青)のあと、状態表示(停止中 → 追従中 → エラー)を順に表示する。
+   単色(赤→緑→青)のあと、状態表示(停止中 → 追従中 → 障害物停止 → 見失い → 緊急停止)を順に表示する。
    ============================================================ */
 static void Test_Lcd(void)
 {
@@ -481,8 +487,8 @@ static void Test_Lcd(void)
     Lcd_FillScreen(LCD_RGB(0, 0, 255));
     HAL_Delay(600);
 
-    /* 状態表示: 停止中 → 追従中 → エラー（各2秒） */
-    Serial_Println("  State: STOP (red / square)");
+    /* 状態表示: 停止中 → 追従中 → 障害物停止 → 見失い → 緊急停止（各2秒） */
+    Serial_Println("  State: STOP (yellow / square)");
     Lcd_DrawState(LCD_STATE_STOP);
     HAL_Delay(2000);
     Serial_Println("  State: FOLLOW (green / triangle)");
@@ -491,10 +497,121 @@ static void Test_Lcd(void)
     Serial_Println("  State: FOLLOW + OBSTACLE stop (green / triangle + wall + OBSTACLE)");
     Lcd_DrawState(LCD_STATE_FOLLOW_OBSTACLE);
     HAL_Delay(2000);
-    Serial_Println("  State: ERROR (yellow / warning)");
-    Lcd_DrawState(LCD_STATE_ERROR);
+    Serial_Println("  State: LOST (yellow / warning)");
+    Lcd_DrawState(LCD_STATE_LOST);
+    HAL_Delay(2000);
+    Serial_Println("  State: ESTOP (yellow / warning)");
+    Lcd_DrawState(LCD_STATE_ESTOP);
 
-    Serial_Println("[TEST 9] Done. Check: R,G,B fills, then STOP(red), FOLLOW(green), FOLLOW+OBSTACLE(green, wall, OBSTACLE), ERROR(yellow). Last one stays.");
+    Serial_Println("[TEST 9] Done. Check: R,G,B fills, then STOP(yellow), FOLLOW(green), FOLLOW+OBSTACLE(green, wall, OBSTACLE), LOST(yellow), ESTOP(yellow). Last one stays.");
+}
+
+/* ============================================================
+   Test b: 状態管理テスト（Issue #37）。モータは動かさない。
+   超音波 4 個とモータ電源の入切から State_Update() で状態を決め、液晶とブザーを連動させる。
+   モータ電源（緊急停止ボタンのスイッチ）の OFF→ON で追従中になる。
+   ============================================================ */
+static void Test_StateManagement(void)
+{
+    Serial_Println("\r\n[TEST b] State management + LCD + buzzer (motors OFF)");
+    Serial_Println("  Start: STOP (yellow, buzzer 1s/1s). Motor power OFF->ON -> FOLLOW (green, buzzer off).");
+    Serial_Println("  FOLLOW: nothing within 300mm for 1 s -> STOP(LOST). Power OFF -> STOP(EMERGENCY).");
+    Serial_Println("  FOLLOW: inner sensor (d1/d2) <= 40mm -> FOLLOW+OBSTACLE (buzzer 2s/2s), resumes above 50mm.");
+    Serial_Println("  Restart after LOST/EMERGENCY: power OFF->ON. Starting with the power already ON does not start.");
+    Serial_Println("Press Enter to start, 'q' to stop...");
+
+    if (!Serial_WaitEnter()) { Serial_Println("Cancelled."); return; }
+
+    Motor1_Set(0);
+    Motor2_Set(0);
+    Lcd_Init();
+    Ultrasonic_Init();
+    Notify_Init();
+    EmergencyStop_Clear();
+    EmergencyStop_Enable(1U);           /* モータ電源 OFF でモータを止める（このテストではモータは回さない） */
+
+    uint32_t now = HAL_GetTick();
+    State_Init(EmergencyStop_PowerOn(), now);
+
+    StateIn  in;
+    StateOut out;
+    memset(&in,  0, sizeof(in));
+    memset(&out, 0, sizeof(out));
+    out.display_mode = DISP_STOP;
+
+    State    prev_state = STATE_STOP;
+    int      last_mode  = -1;           /* 前回表示した表示モード（-1: まだ表示していない） */
+    int      pair_id    = 0;
+    uint8_t  stopped    = 0U;
+    uint32_t t_state    = now;
+    uint32_t t_disp     = now;
+    uint32_t t_us       = now;
+
+    while (1)
+    {
+        t_state += CFG_STATE_LOOP_MS;
+        if ((int32_t)(HAL_GetTick() - t_state) > (int32_t)(CFG_STATE_LOOP_MS * 20U))
+        {
+            t_state = HAL_GetTick();    /* 液晶の描画（約 0.12 秒）で遅れたときは、遅れを取り戻さず今に合わせる */
+        }
+        while ((int32_t)(HAL_GetTick() - t_state) < 0)
+        {
+            if (__HAL_UART_GET_FLAG(&huart2, UART_FLAG_RXNE))
+            {
+                char key = (char)(huart2.Instance->DR & 0xFFU);
+                if (key == 'q' || key == 'Q') stopped = 1U;
+            }
+        }
+        if (stopped) break;
+
+        now = HAL_GetTick();
+
+        /* 超音波：60ms ごとに組を交互に鳴らす */
+        if ((int32_t)(now - t_us) >= 0)
+        {
+            Ultrasonic_Trigger(pair_id);
+            pair_id = (pair_id + 1) % US_PAIR_NUM;
+            t_us += HEAD_US_PERIOD_MS;
+        }
+
+        /* 状態管理（10ms） */
+        in.power_on = EmergencyStop_PowerOn();
+        in.now_ms   = now;
+        Ultrasonic_GetResult(in.dist_mm, in.no_resp);
+        State_Update(&in, &out);
+
+        if (prev_state == STATE_STOP && out.state == STATE_FOLLOW)
+        {
+            EmergencyStop_Clear();      /* 追従を開始するとき、緊急停止のラッチを解除する */
+        }
+        prev_state = out.state;
+
+        Notify_Buzzer(out.display_mode, now);
+
+        /* 表示モードが変わったら、理由が分かるように 1 行出す */
+        if ((int)out.display_mode != last_mode)
+        {
+            last_mode = (int)out.display_mode;
+            snprintf(g_tx_buf, sizeof(g_tx_buf),
+                     "  t=%lu ms  %-16s  power=%d  d=[%d,%d,%d,%d]\r\n",
+                     (unsigned long)now, State_DisplayModeName(out.display_mode), (int)in.power_on,
+                     in.no_resp[0] ? -1 : (int)in.dist_mm[0], in.no_resp[1] ? -1 : (int)in.dist_mm[1],
+                     in.no_resp[2] ? -1 : (int)in.dist_mm[2], in.no_resp[3] ? -1 : (int)in.dist_mm[3]);
+            Serial_Print(g_tx_buf);
+        }
+
+        /* 液晶（100ms ごとに確認。描くのは表示モードが変わったときだけ） */
+        if ((int32_t)(now - t_disp) >= 0)
+        {
+            t_disp = now + CFG_DISPLAY_LOOP_MS;
+            Notify_Display(out.display_mode);
+        }
+    }
+
+    Notify_BuzzerOff();
+    EmergencyStop_Enable(0U);
+    EmergencyStop_Clear();
+    Serial_Println("[TEST b] Done.");
 }
 
 /* ============================================================
