@@ -116,4 +116,10 @@
 #define HEAD_LOST_MS        500U    /* どのセンサも検出できない状態がこれだけ続いたら、目標速度を 0 にする [ms]（テスト用。本番の見失い時間は CFG_LOST_TIME_MS） */
 #define HEAD_PRINT_MS       50U     /* CSV を出す間隔 [ms] */
 
+/* 向きの応答テスト（メニュー f）。θ を直接入力して、実際に曲がった角度をエンコーダで測る */
+#define HEAD_TRACK_MM       150.0f  /* TODO(MECH-07): 仮。トレッド（左右の駆動輪の接地中心どうしの距離）[mm]。ものさしで測って確定する。曲がった角度の計算にだけ使う */
+#define HEAD_RESP_MS        3000U   /* θ を与え続ける時間 [ms] */
+#define HEAD_RESP_SETTLE_MS 500U    /* 停止後、惰性が止まるのを待つ時間 [ms] */
+#define HEAD_RESP_TOL       0.5f    /* 期待した角度との許容差（割合）。0.5 なら期待の 50〜150 % を合格とする（仮） */
+
 #endif /* CONFIG_H */
