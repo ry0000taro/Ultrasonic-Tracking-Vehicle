@@ -765,6 +765,11 @@ static void Test_FollowControl(void)
         (void)Follow_Control(&us, run, vlim, &fp, &fo);
         Heading_Angle(&us, &hp, &theta);
         Heading_Control(theta, fo.v_ref, run, &hp, &tgt);
+        if (fo.v_ref <= 0.0f)
+        {
+            tgt.left  = 0.0f;                       /* 見失い（位置を推定できない）・到達中は、向き制御の速度差でも動かない */
+            tgt.right = 0.0f;
+        }
 
         /* 現在速度（Test 6 と同じ。窓の長さは SPD_HIST_NUM x 周期） */
         int32_t cnt[2] = { Encoder1_Get(), Encoder2_Get() };
