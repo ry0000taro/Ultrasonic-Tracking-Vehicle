@@ -44,7 +44,8 @@ static int lost_judge(const StateIn *in)
 }
 
 /* 障害物検知：内側 2 個の近い方で、停止（CFG_OBSTACLE_STOP_MM 以下）と解除（CFG_OBSTACLE_RESUME_MM 超）に
- * 差をつける（ヒステリシス）。有効なセンサがなければ解除する */
+ * 差をつける（ヒステリシス）。有効なセンサがない間は、いまの状態を保つ（遠ざかったと確認できないので、
+ * 障害物停止を解除しない）。センサが外れたままなら停止し続ける（安全側） */
 static void obstacle_detect(const StateIn *in)
 {
   float near_mm = 1.0e9f;
@@ -58,7 +59,7 @@ static void obstacle_detect(const StateIn *in)
   }
 
   if (!any) {
-    s_obstacle = 0U;
+    /* 保持 */
   } else if (!s_obstacle && near_mm <= CFG_OBSTACLE_STOP_MM) {
     s_obstacle = 1U;
   } else if (s_obstacle && near_mm > CFG_OBSTACLE_RESUME_MM) {
@@ -101,6 +102,7 @@ void State_Update(const StateIn *in, StateOut *out)
     s_cause        = CAUSE_NONE;
     s_obstacle     = 0U;
     s_last_seen_ms = in->now_ms;                   /* 見失いの時間は、開始した時刻から数える */
+    obstacle_detect(in);                           /* 開始の瞬間に近い物があれば、最初の出力から障害物停止にする */
   }
 
   out->state         = s_state;

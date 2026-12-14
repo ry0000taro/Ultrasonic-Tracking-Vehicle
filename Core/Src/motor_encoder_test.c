@@ -571,7 +571,7 @@ static void Test_StateManagement(void)
         {
             Ultrasonic_Trigger(pair_id);
             pair_id = (pair_id + 1) % US_PAIR_NUM;
-            t_us += HEAD_US_PERIOD_MS;
+            t_us = now + HEAD_US_PERIOD_MS;     /* 液晶の描画で遅れても、遅れた分を連続発射しない（間隔 60ms を守る） */
         }
 
         /* 状態管理（10ms） */

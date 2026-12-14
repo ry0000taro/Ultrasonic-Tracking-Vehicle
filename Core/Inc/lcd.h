@@ -42,6 +42,7 @@ typedef enum {
 } LcdState;
 
 /* 状態を画面全体に表示する。日本語フォントがないため、文字は英字（STOP / FOLLOW / OBSTACLE / LOST / ESTOP）。 */
-void Lcd_DrawState(LcdState s);
+/** 状態画面を全画面に描く。SPI 送信がすべて成功したら 1、1回でも失敗したら 0 を返す。 */
+int Lcd_DrawState(LcdState s);
 
 #endif /* LCD_H */
