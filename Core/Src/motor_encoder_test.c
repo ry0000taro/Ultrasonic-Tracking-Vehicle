@@ -1604,12 +1604,13 @@ static void Test_HeadingControl(void)
 }
 
 /* ============================================================
-   Test f: Heading response（向きの応答。入力した θ に対して、実際に曲がったかを確かめる）
-   超音波は使わない。入力した θ を向き制御へ一定時間与え続け、停止後にエンコーダから実際に曲がった角度を求めて、
-   期待した角度と比べる。base = 0 なので、後退しない（D-02）ため片輪だけが回る旋回になる。
-   曲がった角度 [rad] = (左の距離 − 右の距離) ÷ トレッド（右へ曲がると正。θ > 0 と同じ向き）。
-   期待した角度 = (左の目標速度 − 右の目標速度) ÷ トレッド × 与えた時間。加速の立ち上がりと始動の時間は無視するので、
-   やや小さく出るのが普通。トレッドは HEAD_TRACK_MM（仮）なので、角度の絶対値は目安。向きの符号と、θ を変えたときの大小の傾向を見る。
+   Test f: Heading response（向きの応答。入力した角度だけ、実際に曲がるかを確かめる）
+   超音波は使わない。入力した θ を向き制御へ与え続け、エンコーダで求めた回転角が θ に達したら止める
+   （達しないまま HEAD_RESP_MS（最大時間）が過ぎたら FAIL）。基準速度は HEAD_RESP_BASE_MMPS（20 mm/s）で固定。
+   前進しながら曲がる。θ が大きく、左右の速度差が基準速度を超える側は、後退しない（D-02）ため 0 になる。
+   回転角 [rad] = (左の距離 − 右の距離) ÷ トレッド（右へ曲がると正。θ > 0 と同じ向き）。
+   止まった時点のエンコーダ角度は、入力した θ にほぼ等しくなる。確かめるのは床で測った実際の角度との一致で、
+   その精度は HEAD_TRACK_MM と MM_PER_COUNT_* で決まる（止めたあとの惰性で、少し余分に回ることがある）。
    ============================================================ */
 static void Test_HeadingResponse(void)
 {
@@ -1619,8 +1620,8 @@ static void Test_HeadingResponse(void)
     return;
 #endif
     snprintf(g_tx_buf, sizeof(g_tx_buf),
-             "Ultrasonic is NOT used. Put the cart on the floor with room to turn (the motors run for about %lu s).\r\n"
-             "Track width = %d mm (TODO MECH-07: placeholder. The angle below is only as accurate as this value.)\r\n",
+             "Ultrasonic is NOT used. Put the cart on the floor with room to turn. The motors run until the encoder turn reaches theta (max %lu s).\r\n"
+             "Track width = %d mm. After it stops, measure the real angle on the floor and compare it with theta.\r\n",
              (unsigned long)(HEAD_RESP_MS / 1000U), (int)HEAD_TRACK_MM);
     Serial_Print(g_tx_buf);
 
@@ -1649,7 +1650,7 @@ static void Test_HeadingResponse(void)
     const float theta = sign * (float)deg * (3.14159265f / 180.0f);
     const HeadParam hp = { HEAD_DEAD_RAD, HEAD_K_THETA, HEAD_DIFF_MAX, HEAD_THETA_MAX };
     HeadOut tgt = { 0.0f, 0.0f };
-    Heading_Control(theta, 0.0f, 1, &hp, &tgt);
+    Heading_Control(theta, HEAD_RESP_BASE_MMPS, 1, &hp, &tgt);
 
     /* 実際に出る目標速度は後退なし（0 以上）。期待する旋回の角速度はそれで決まる */
     float tl = tgt.left;
@@ -1658,15 +1659,30 @@ static void Test_HeadingResponse(void)
     if (tr < 0.0f) tr = 0.0f;
     if (tl > (float)SPD_TARGET_MAX_MMPS) tl = (float)SPD_TARGET_MAX_MMPS;
     if (tr > (float)SPD_TARGET_MAX_MMPS) tr = (float)SPD_TARGET_MAX_MMPS;
-    const float expect_rad = (tl - tr) / HEAD_TRACK_MM * ((float)HEAD_RESP_MS / 1000.0f);
+    const float rate_rad_s = (tl - tr) / HEAD_TRACK_MM * sign;       /* 目標の方向に回る角速度 [rad/s]（定常。立ち上がりは無視） */
+    const float target_rad = (float)deg * (3.14159265f / 180.0f);
     const float rad2deg10  = 180.0f / 3.14159265f * 10.0f;
+    if (rate_rad_s <= 0.0f)
+    {
+        Serial_Println("\r\n[!] theta is inside the dead band (or both wheels get the same target): the cart would not turn. Use a larger theta. Aborted.");
+        return;
+    }
+    const uint32_t expect_ms = (uint32_t)(target_rad / rate_rad_s * 1000.0f);
 
     snprintf(g_tx_buf, sizeof(g_tx_buf),
-             "\r\ntheta = %c%lu deg -> target L=%d R=%d mm/s, expected turn = %d (x0.1 deg, + = right)%s\r\n"
+             "\r\ntheta = %c%lu deg -> target L=%d R=%d mm/s, expected time to turn = %lu ms (max %lu ms)\r\n"
              "Press Enter to start, 'q' to cancel...\r\n",
-             (sign > 0.0f) ? '+' : '-', (unsigned long)deg, (int)tl, (int)tr, (int)(expect_rad * rad2deg10),
-             (tl == tr) ? "  [inside the dead band: no turn is expected]" : "");
+             (sign > 0.0f) ? '+' : '-', (unsigned long)deg, (int)tl, (int)tr,
+             (unsigned long)expect_ms, (unsigned long)HEAD_RESP_MS);
     Serial_Print(g_tx_buf);
+    if (tgt.left < 0.0f || tgt.right < 0.0f || tgt.left > (float)SPD_TARGET_MAX_MMPS || tgt.right > (float)SPD_TARGET_MAX_MMPS)
+    {
+        snprintf(g_tx_buf, sizeof(g_tx_buf),
+                 "[!] Saturated: raw target L=%d R=%d mm/s is outside 0-%d. One wheel stops (no reverse) or hits the speed limit,\r\n"
+                 "    so the cart drags the stopped wheel and may turn little or not at all. Use a smaller theta (about 5-15 deg).\r\n",
+                 (int)tgt.left, (int)tgt.right, SPD_TARGET_MAX_MMPS);
+        Serial_Print(g_tx_buf);
+    }
     if (!Serial_WaitEnter()) { Serial_Println("Cancelled."); return; }
 
     const float mm_per_count[2] = { MM_PER_COUNT_1, MM_PER_COUNT_2 };
@@ -1685,12 +1701,14 @@ static void Test_HeadingResponse(void)
     float    ref[2]    = { 0.0f, 0.0f };
     uint32_t kick_end[2] = { 0U, 0U };
     uint8_t  stopped   = 0U;
+    uint8_t  reached   = 0U;                     /* エンコーダの回転角が θ に達した */
     uint32_t t_start   = HAL_GetTick();
     uint32_t t_prev    = t_start;
     uint32_t t_next    = t_start;
     uint32_t t_print   = t_start;
+    uint32_t t_end     = t_start;
 
-    Serial_Println("# t_ms,L_cnt,R_cnt,L_mmps,R_mmps,turn_x10deg  (turn: + = right)");
+    Serial_Println("# t_ms,L_cnt,R_cnt,L_ref,R_ref,L_mmps,R_mmps,L_duty,R_duty,turn_x10deg  (turn: + = right)");
 
     while ((HAL_GetTick() - t_start) < HEAD_RESP_MS)
     {
@@ -1711,6 +1729,11 @@ static void Test_HeadingResponse(void)
 
         /* 現在速度（Test a と同じ） */
         int32_t cnt[2] = { Encoder1_Get(), Encoder2_Get() };
+
+        /* 回転角（右へ曲がると正）。目標の方向に θ だけ回ったら止める */
+        float turn = ((float)cnt[0] * mm_per_count[0] - (float)cnt[1] * mm_per_count[1]) / HEAD_TRACK_MM;
+        if (turn * sign >= target_rad) { reached = 1U; break; }
+
         for (uint32_t i = SPD_HIST_NUM - 1U; i > 0U; i--)
         {
             cnt_hist[i][0] = cnt_hist[i - 1U][0];
@@ -1778,19 +1801,20 @@ static void Test_HeadingResponse(void)
         if (now - t_print >= HEAD_PRINT_MS)
         {
             t_print = now;
-            float turn = ((float)cnt[0] * mm_per_count[0] - (float)cnt[1] * mm_per_count[1]) / HEAD_TRACK_MM;
-            snprintf(g_tx_buf, sizeof(g_tx_buf), "%lu,%ld,%ld,%d,%d,%d\r\n",
+            snprintf(g_tx_buf, sizeof(g_tx_buf), "%lu,%ld,%ld,%d,%d,%d,%d,%d,%d,%d\r\n",
                      (unsigned long)(now - t_start), (long)cnt[0], (long)cnt[1],
-                     (int)speed[0], (int)speed[1], (int)(turn * rad2deg10));
+                     (int)ref[0], (int)ref[1], (int)speed[0], (int)speed[1],
+                     (int)(duty[0] + 0.5f), (int)(duty[1] + 0.5f), (int)(turn * rad2deg10));
             Serial_Print(g_tx_buf);
         }
     }
 
+    t_end = HAL_GetTick();
     Motor1_Set(0);
     Motor2_Set(0);
     if (stopped) { Serial_Println("# Stopped by user ('q'). No judgement."); return; }
 
-    /* 惰性が止まってから、実際に曲がった角度を求める */
+    /* 惰性が止まってから、最終的な回転角を求める */
     HAL_Delay(HEAD_RESP_SETTLE_MS);
     const int32_t c1 = Encoder1_Get();
     const int32_t c2 = Encoder2_Get();
@@ -1799,34 +1823,27 @@ static void Test_HeadingResponse(void)
     const float   turn_rad = (dl - dr) / HEAD_TRACK_MM;
 
     snprintf(g_tx_buf, sizeof(g_tx_buf),
-             "# result: L=%ld cnt (%d mm), R=%ld cnt (%d mm)\r\n"
-             "# turn: measured = %d, expected = %d (x0.1 deg, + = right)\r\n",
-             (long)c1, (int)dl, (long)c2, (int)dr,
-             (int)(turn_rad * rad2deg10), (int)(expect_rad * rad2deg10));
+             "# result: L=%ld cnt (%d mm), R=%ld cnt (%d mm), time = %lu ms\r\n"
+             "# turn: theta = %d, encoder = %d (x0.1 deg, + = right)\r\n",
+             (long)c1, (int)dl, (long)c2, (int)dr, (unsigned long)(t_end - t_start),
+             (int)(sign * target_rad * rad2deg10), (int)(turn_rad * rad2deg10));
     Serial_Print(g_tx_buf);
 
-    /* 判定 */
+    /* 判定：θ まで回れたか。実際の角度の一致は、床で測って確かめる */
     const char *verdict;
-    if (expect_rad == 0.0f)
+    if (!reached)
     {
-        verdict = (fabsf(turn_rad) * rad2deg10 < 20.0f) ? "PASS (no turn, as expected)" : "FAIL (turned although inside the dead band)";
-    }
-    else if (turn_rad * expect_rad <= 0.0f)
-    {
-        verdict = "FAIL (turned the WRONG way or not at all: check wheel/encoder direction)";
+        verdict = (turn_rad * sign <= 0.0f)
+                      ? "FAIL (turned the WRONG way or not at all: check wheel/encoder direction)"
+                      : "FAIL (did not reach theta within the max time: raise HEAD_RESP_MS or the speed)";
     }
     else
     {
-        float ratio = turn_rad / expect_rad;
-        snprintf(g_tx_buf, sizeof(g_tx_buf), "# measured / expected = %d %%\r\n", (int)(ratio * 100.0f));
-        Serial_Print(g_tx_buf);
-        verdict = (ratio >= 1.0f - HEAD_RESP_TOL && ratio <= 1.0f + HEAD_RESP_TOL)
-                      ? "PASS (direction and size are within the tolerance)"
-                      : "FAIL (direction is right, but the size is out of the tolerance: check track width / MM_PER_COUNT)";
+        verdict = "PASS (the encoder turn reached theta). Now measure the real angle on the floor.";
     }
     snprintf(g_tx_buf, sizeof(g_tx_buf), "[TEST f] %s\r\n", verdict);
     Serial_Print(g_tx_buf);
-    Serial_Println("[TEST f] Also check by eye (a protractor or tape on the floor): the encoder value is only as good as HEAD_TRACK_MM.");
+    Serial_Println("[TEST f] Real angle should be about theta (it can be a little larger: the cart coasts after the stop).");
 }
 
 /* ============================================================
