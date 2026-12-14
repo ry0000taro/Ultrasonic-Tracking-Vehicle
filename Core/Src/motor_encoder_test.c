@@ -65,6 +65,7 @@ static void Test_Motors_Encoders(void);
 static void Test_PositionControl(void);
 static void Test_SpeedControl(void);
 static void Test_HeadingControl(void);
+static void Test_HeadingResponse(void);
 static void Test_StateManagement(void);
 static void Test_FollowControl(void);
 static void Test_Production(void);
@@ -120,8 +121,10 @@ void MotorEncoderTest_Run(void)
                 case 'D': Test_Production();        break;
                 case 'e':
                 case 'E': Test_TargetDetect();      break;
+                case 'f':
+                case 'F': Test_HeadingResponse();   break;
                 default:
-                    Serial_Println("[!] Invalid input. Enter 1-9 or a-e.");
+                    Serial_Println("[!] Invalid input. Enter 1-9 or a-f.");
                     break;
             }
             Print_Menu();
@@ -188,6 +191,7 @@ static void Print_Menu(void)
     Serial_Println(" c : Follow control (ultrasonic -> position P -> heading -> speed PI, Motor1 + Motor2, CSV log, no LCD)");
     Serial_Println(" d : Production run (same as c + LCD + buzzer, quiet log)");
     Serial_Println(" e : Target recognition at boot (shows detection while STOP, checks the startup spec, motors OFF)");
+    Serial_Println(" f : Heading response (enter theta, check the cart really turns by that much, Motor1 + Motor2, no ultrasonic)");
     Serial_Println("------------------------------------------------");
     Serial_Print  (" Enter number > ");
 }
@@ -1597,6 +1601,249 @@ static void Test_HeadingControl(void)
     Motor2_Set(0);
     Serial_Println("# Stopped by user ('q').");
     Serial_Println("[TEST a] Done. Check that theta > 0 (target on the right) makes the left wheel faster.");
+}
+
+/* ============================================================
+   Test f: Heading response（向きの応答。入力した角度だけ、実際に曲がるかを確かめる）
+   超音波は使わない。入力した θ を向き制御へ与え続け、エンコーダで求めた回転角が θ に達したら止める
+   （達しないまま HEAD_RESP_MS（最大時間）が過ぎたら FAIL）。基準速度は HEAD_RESP_BASE_MMPS（20 mm/s）で固定。
+   前進しながら曲がる。θ が大きく、左右の速度差が基準速度を超える側は、後退しない（D-02）ため 0 になる。
+   回転角 [rad] = (左の距離 − 右の距離) ÷ トレッド（右へ曲がると正。θ > 0 と同じ向き）。
+   止まった時点のエンコーダ角度は、入力した θ にほぼ等しくなる。確かめるのは床で測った実際の角度との一致で、
+   その精度は HEAD_TRACK_MM と MM_PER_COUNT_* で決まる（止めたあとの惰性で、少し余分に回ることがある）。
+   ============================================================ */
+static void Test_HeadingResponse(void)
+{
+    Serial_Println("\r\n[TEST f] Heading response (theta is injected, the real turn is measured with the encoders)");
+#if !POS_USE_ENC2
+    Serial_Println("[!] POS_USE_ENC2 is 0, so the right wheel cannot be measured. Aborted.");
+    return;
+#endif
+    snprintf(g_tx_buf, sizeof(g_tx_buf),
+             "Ultrasonic is NOT used. Put the cart on the floor with room to turn. The motors run until the encoder turn reaches theta (max %lu s).\r\n"
+             "Track width = %d mm. After it stops, measure the real angle on the floor and compare it with theta.\r\n",
+             (unsigned long)(HEAD_RESP_MS / 1000U), (int)HEAD_TRACK_MM);
+    Serial_Print(g_tx_buf);
+
+    /* 角度（絶対値）の入力 */
+    uint32_t deg = 0U;
+    Serial_Print("Enter theta [deg] (1-90) then Enter, 'q' to cancel.\r\nTheta [deg] > ");
+    while (1)
+    {
+        if (!Serial_ReadNumber(&deg)) { Serial_Println("\r\nCancelled."); return; }
+        if (deg >= 1U && deg <= 90U) break;
+        Serial_Print("\r\n[!] Out of range. Enter 1-90.\r\nTheta [deg] > ");
+    }
+
+    /* 向き（θ の符号）の選択 */
+    Serial_Print("\r\nDirection: 'r' = target on the RIGHT (theta > 0, expect a right turn) / 'l' = LEFT (theta < 0) / 'q' = cancel > ");
+    float sign = 1.0f;
+    while (1)
+    {
+        char c = 0;
+        if (!Serial_ReceiveChar(&c, HAL_MAX_DELAY)) continue;
+        if (c == 'q' || c == 'Q') { Serial_Println("\r\nCancelled."); return; }
+        if (c == 'r' || c == 'R') { sign = 1.0f;  break; }
+        if (c == 'l' || c == 'L') { sign = -1.0f; break; }
+    }
+
+    const float theta = sign * (float)deg * (3.14159265f / 180.0f);
+    const HeadParam hp = { HEAD_DEAD_RAD, HEAD_K_THETA, HEAD_DIFF_MAX, HEAD_THETA_MAX };
+    HeadOut tgt = { 0.0f, 0.0f };
+    Heading_Control(theta, HEAD_RESP_BASE_MMPS, 1, &hp, &tgt);
+
+    /* 実際に出る目標速度は後退なし（0 以上）。期待する旋回の角速度はそれで決まる */
+    float tl = tgt.left;
+    float tr = tgt.right;
+    if (tl < 0.0f) tl = 0.0f;
+    if (tr < 0.0f) tr = 0.0f;
+    if (tl > (float)SPD_TARGET_MAX_MMPS) tl = (float)SPD_TARGET_MAX_MMPS;
+    if (tr > (float)SPD_TARGET_MAX_MMPS) tr = (float)SPD_TARGET_MAX_MMPS;
+    const float rate_rad_s = (tl - tr) / HEAD_TRACK_MM * sign;       /* 目標の方向に回る角速度 [rad/s]（定常。立ち上がりは無視） */
+    const float target_rad = (float)deg * (3.14159265f / 180.0f);
+    const float rad2deg10  = 180.0f / 3.14159265f * 10.0f;
+    if (rate_rad_s <= 0.0f)
+    {
+        Serial_Println("\r\n[!] theta is inside the dead band (or both wheels get the same target): the cart would not turn. Use a larger theta. Aborted.");
+        return;
+    }
+    const uint32_t expect_ms = (uint32_t)(target_rad / rate_rad_s * 1000.0f);
+
+    snprintf(g_tx_buf, sizeof(g_tx_buf),
+             "\r\ntheta = %c%lu deg -> target L=%d R=%d mm/s, expected time to turn = %lu ms (max %lu ms)\r\n"
+             "Press Enter to start, 'q' to cancel...\r\n",
+             (sign > 0.0f) ? '+' : '-', (unsigned long)deg, (int)tl, (int)tr,
+             (unsigned long)expect_ms, (unsigned long)HEAD_RESP_MS);
+    Serial_Print(g_tx_buf);
+    if (tgt.left < 0.0f || tgt.right < 0.0f || tgt.left > (float)SPD_TARGET_MAX_MMPS || tgt.right > (float)SPD_TARGET_MAX_MMPS)
+    {
+        snprintf(g_tx_buf, sizeof(g_tx_buf),
+                 "[!] Saturated: raw target L=%d R=%d mm/s is outside 0-%d. One wheel stops (no reverse) or hits the speed limit,\r\n"
+                 "    so the cart drags the stopped wheel and may turn little or not at all. Use a smaller theta (about 5-15 deg).\r\n",
+                 (int)tgt.left, (int)tgt.right, SPD_TARGET_MAX_MMPS);
+        Serial_Print(g_tx_buf);
+    }
+    if (!Serial_WaitEnter()) { Serial_Println("Cancelled."); return; }
+
+    const float mm_per_count[2] = { MM_PER_COUNT_1, MM_PER_COUNT_2 };
+    const float tgt_lr[2]       = { tl, tr };
+
+    SpeedCtrl ctrl[2];
+    SpeedCtrl_Init(&ctrl[0], SPD_KP, SPD_KI, SPD_KD, SPD_INTEG_MAX, SPD_D_TAU_S);
+    SpeedCtrl_Init(&ctrl[1], SPD_KP, SPD_KI, SPD_KD, SPD_INTEG_MAX, SPD_D_TAU_S);
+    Encoder1_Reset();
+    Encoder2_Reset();
+
+    int32_t  cnt_hist[SPD_HIST_NUM][2];
+    uint32_t tick_hist[SPD_HIST_NUM];
+    uint32_t hist_n = 0U;
+    float    speed[2]  = { 0.0f, 0.0f };
+    float    ref[2]    = { 0.0f, 0.0f };
+    uint32_t kick_end[2] = { 0U, 0U };
+    uint8_t  stopped   = 0U;
+    uint8_t  reached   = 0U;                     /* エンコーダの回転角が θ に達した */
+    uint32_t t_start   = HAL_GetTick();
+    uint32_t t_prev    = t_start;
+    uint32_t t_next    = t_start;
+    uint32_t t_print   = t_start;
+    uint32_t t_end     = t_start;
+
+    Serial_Println("# t_ms,L_cnt,R_cnt,L_ref,R_ref,L_mmps,R_mmps,L_duty,R_duty,turn_x10deg  (turn: + = right)");
+
+    while ((HAL_GetTick() - t_start) < HEAD_RESP_MS)
+    {
+        t_next += HEAD_LOOP_MS;
+        while ((int32_t)(HAL_GetTick() - t_next) < 0)
+        {
+            if (__HAL_UART_GET_FLAG(&huart2, UART_FLAG_RXNE))
+            {
+                char key = (char)(huart2.Instance->DR & 0xFFU);
+                if (key == 'q' || key == 'Q') stopped = 1U;
+            }
+        }
+        if (stopped) break;
+
+        uint32_t now = HAL_GetTick();
+        float    dt  = (float)(now - t_prev) / 1000.0f;
+        t_prev = now;
+
+        /* 現在速度（Test a と同じ） */
+        int32_t cnt[2] = { Encoder1_Get(), Encoder2_Get() };
+
+        /* 回転角（右へ曲がると正）。目標の方向に θ だけ回ったら止める */
+        float turn = ((float)cnt[0] * mm_per_count[0] - (float)cnt[1] * mm_per_count[1]) / HEAD_TRACK_MM;
+        if (turn * sign >= target_rad) { reached = 1U; break; }
+
+        for (uint32_t i = SPD_HIST_NUM - 1U; i > 0U; i--)
+        {
+            cnt_hist[i][0] = cnt_hist[i - 1U][0];
+            cnt_hist[i][1] = cnt_hist[i - 1U][1];
+            tick_hist[i]   = tick_hist[i - 1U];
+        }
+        cnt_hist[0][0] = cnt[0];
+        cnt_hist[0][1] = cnt[1];
+        tick_hist[0]   = now;
+        if (hist_n < SPD_HIST_NUM) hist_n++;
+        if (hist_n >= SPD_HIST_NUM)
+        {
+            float window_s = (float)(tick_hist[0] - tick_hist[SPD_HIST_NUM - 1U]) / 1000.0f;
+            for (int i = 0; i < 2; i++)
+            {
+                float d = (float)(cnt_hist[0][i] - cnt_hist[SPD_HIST_NUM - 1U][i]) * mm_per_count[i];
+                speed[i] = fabsf(d) / window_s;
+            }
+        }
+
+        /* 左右それぞれ：目標速度 → 加速制限 → 速度 PID → duty（Test a と同じ） */
+        float duty[2];
+        for (int i = 0; i < 2; i++)
+        {
+            float t = tgt_lr[i];
+            float prev_ref = ref[i];
+            if (ref[i] < t)
+            {
+                ref[i] += SPD_ACCEL_MMPS2 * dt;
+                if (ref[i] > t) ref[i] = t;
+            }
+            else
+            {
+                ref[i] = t;
+            }
+
+            float out;
+            if (ref[i] <= 0.0f)
+            {
+                out = 0.0f;
+                SpeedCtrl_Reset(&ctrl[i]);
+                kick_end[i] = 0U;
+            }
+            else
+            {
+                if (prev_ref <= 0.0f) kick_end[i] = now + SPD_KICK_MS;
+                if (kick_end[i] != 0U && (int32_t)(now - kick_end[i]) < 0)
+                {
+                    out = SPD_KICK_DUTY;
+                    SpeedCtrl_Reset(&ctrl[i]);
+                    ctrl[i].integ = SPD_KICK_DUTY / SPD_KI;
+                }
+                else
+                {
+                    out = SpeedCtrl_Update(&ctrl[i], ref[i] - speed[i], dt);
+                }
+            }
+            if (out < 0.0f)         out = 0.0f;
+            if (out > SPD_DUTY_MAX) out = SPD_DUTY_MAX;
+            duty[i] = out;
+        }
+        Motor1_Set((int16_t)(int)(duty[0] + 0.5f));
+        Motor2_Set((int16_t)(int)(duty[1] + 0.5f));
+
+        if (now - t_print >= HEAD_PRINT_MS)
+        {
+            t_print = now;
+            snprintf(g_tx_buf, sizeof(g_tx_buf), "%lu,%ld,%ld,%d,%d,%d,%d,%d,%d,%d\r\n",
+                     (unsigned long)(now - t_start), (long)cnt[0], (long)cnt[1],
+                     (int)ref[0], (int)ref[1], (int)speed[0], (int)speed[1],
+                     (int)(duty[0] + 0.5f), (int)(duty[1] + 0.5f), (int)(turn * rad2deg10));
+            Serial_Print(g_tx_buf);
+        }
+    }
+
+    t_end = HAL_GetTick();
+    Motor1_Set(0);
+    Motor2_Set(0);
+    if (stopped) { Serial_Println("# Stopped by user ('q'). No judgement."); return; }
+
+    /* 惰性が止まってから、最終的な回転角を求める */
+    HAL_Delay(HEAD_RESP_SETTLE_MS);
+    const int32_t c1 = Encoder1_Get();
+    const int32_t c2 = Encoder2_Get();
+    const float   dl = (float)c1 * MM_PER_COUNT_1;
+    const float   dr = (float)c2 * MM_PER_COUNT_2;
+    const float   turn_rad = (dl - dr) / HEAD_TRACK_MM;
+
+    snprintf(g_tx_buf, sizeof(g_tx_buf),
+             "# result: L=%ld cnt (%d mm), R=%ld cnt (%d mm), time = %lu ms\r\n"
+             "# turn: theta = %d, encoder = %d (x0.1 deg, + = right)\r\n",
+             (long)c1, (int)dl, (long)c2, (int)dr, (unsigned long)(t_end - t_start),
+             (int)(sign * target_rad * rad2deg10), (int)(turn_rad * rad2deg10));
+    Serial_Print(g_tx_buf);
+
+    /* 判定：θ まで回れたか。実際の角度の一致は、床で測って確かめる */
+    const char *verdict;
+    if (!reached)
+    {
+        verdict = (turn_rad * sign <= 0.0f)
+                      ? "FAIL (turned the WRONG way or not at all: check wheel/encoder direction)"
+                      : "FAIL (did not reach theta within the max time: raise HEAD_RESP_MS or the speed)";
+    }
+    else
+    {
+        verdict = "PASS (the encoder turn reached theta). Now measure the real angle on the floor.";
+    }
+    snprintf(g_tx_buf, sizeof(g_tx_buf), "[TEST f] %s\r\n", verdict);
+    Serial_Print(g_tx_buf);
+    Serial_Println("[TEST f] Real angle should be about theta (it can be a little larger: the cart coasts after the stop).");
 }
 
 /* ============================================================
