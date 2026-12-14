@@ -67,6 +67,7 @@ static void Test_SpeedControl(void);
 static void Test_HeadingControl(void);
 static void Test_StateManagement(void);
 static void Test_FollowControl(void);
+static void Test_Production(void);
 static void Test_Encoder_Monitor(void);
 static void Test_Buzzer(void);
 static void Test_Lcd(void);
@@ -114,6 +115,8 @@ void MotorEncoderTest_Run(void)
                 case 'B': Test_StateManagement();   break;
                 case 'c':
                 case 'C': Test_FollowControl();     break;
+                case 'd':
+                case 'D': Test_Production();        break;
                 default:
                     Serial_Println("[!] Invalid input. Enter 1-9, a, b or c.");
                     break;
@@ -180,6 +183,7 @@ static void Print_Menu(void)
     Serial_Println(" a : Heading control (ultrasonic -> theta -> left/right speed, Motor1 + Motor2)");
     Serial_Println(" b : State management (ultrasonic + motor power switch -> LCD + buzzer, motors OFF)");
     Serial_Println(" c : Follow control (ultrasonic -> position P -> heading -> speed PI, Motor1 + Motor2, CSV log, no LCD)");
+    Serial_Println(" d : Production run (same as c + LCD + buzzer, quiet log)");
     Serial_Println("------------------------------------------------");
     Serial_Print  (" Enter number > ");
 }
@@ -723,6 +727,25 @@ static void Test_FollowControl(void)
 
     Follow_RunLoop(drive, 0U, 1U);
     Serial_Println("[TEST c] Done.");
+}
+
+/* ============================================================
+   Run d: 本番実行（Issue #48）。メニュー c と同じ追従に、液晶とブザーの連動をつけたもの。
+   液晶は表示モードが変わったときだけ描く。描くとき（約 0.12 秒）は、先にモータを止めて制御の状態を捨てる。
+   ログは、表示モードが変わったときの 1 行だけ。'q' で止まる。
+   ============================================================ */
+static void Test_Production(void)
+{
+    Serial_Println("\r\n[RUN d] Production run (follow + LCD + buzzer)");
+    Serial_Println("!! The motors run. 'q' or motor power OFF stops.");
+    Serial_Println("Start: the motor power switch OFF->ON. Put the target (board) in front: the cart keeps about 100mm.");
+    Serial_Println("LCD is redrawn when the mode changes; the motors are stopped while it draws (about 0.12 s).");
+    Serial_Println("Press Enter to start, 'q' to cancel...");
+
+    if (!Serial_WaitEnter()) { Serial_Println("Cancelled."); return; }
+
+    Follow_RunLoop(1U, 1U, 0U);
+    Serial_Println("[RUN d] Done.");
 }
 
 /* ============================================================
