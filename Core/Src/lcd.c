@@ -30,11 +30,20 @@ static void lcd_cs(int level)    { HAL_GPIO_WritePin(LCD_CS_GPIO_Port,    LCD_CS
 static void lcd_dc(int level)    { HAL_GPIO_WritePin(LCD_DC_GPIO_Port,    LCD_DC_Pin,    level ? GPIO_PIN_SET : GPIO_PIN_RESET); }
 static void lcd_reset(int level) { HAL_GPIO_WritePin(LCD_RESET_GPIO_Port, LCD_RESET_Pin, level ? GPIO_PIN_SET : GPIO_PIN_RESET); }
 
+/* SPI 送信。失敗したら s_spi_failed を立てる（Lcd_DrawState が成否を返すため） */
+static int s_spi_failed;
+static void spi_tx(const uint8_t *data, uint16_t len)
+{
+  if (HAL_SPI_Transmit(&hspi2, (uint8_t *)data, len, LCD_SPI_TIMEOUT) != HAL_OK) {
+    s_spi_failed = 1;
+  }
+}
+
 static void lcd_write_cmd(uint8_t cmd)
 {
   lcd_dc(0);
   lcd_cs(0);
-  HAL_SPI_Transmit(&hspi2, &cmd, 1, LCD_SPI_TIMEOUT);
+  spi_tx(&cmd, 1);
   lcd_cs(1);
 }
 
@@ -42,7 +51,7 @@ static void lcd_write_data(const uint8_t *data, uint16_t len)
 {
   lcd_dc(1);
   lcd_cs(0);
-  HAL_SPI_Transmit(&hspi2, (uint8_t *)data, len, LCD_SPI_TIMEOUT);
+  spi_tx(data, len);
   lcd_cs(1);
 }
 
@@ -126,14 +135,15 @@ void Lcd_FillScreen(uint16_t color)
   lcd_cs(1);
 }
 
-/* ---- 状態表示（停止中 / 追従中 / 追従中の障害物停止 / エラー）----
- * 日本語フォントを持っていないため、文字は 5x7 の英字（STOP / FOLLOW / ERROR）を拡大して描く。
- * 色 + 図形 + 英字で状態を区別する。
- *   STOP   : 赤の背景 + 白い四角     （停止中）
+/* ---- 状態表示（停止中 / 追従中 / 追従中の障害物停止 / 見失い / 緊急停止）----
+ * 日本語フォントを持っていないため、文字は 5x7 の英字（STOP / FOLLOW / OBSTACLE / LOST / ESTOP）を拡大して描く。
+ * 色 + 図形 + 英字で状態を区別する。停止中は要因によらず黄（R43、LCD-02）。
+ *   STOP   : 黄の背景 + 黒い四角     （停止中）
  *   FOLLOW : 緑の背景 + 白い右向き三角（追従中）
- *   ERROR  : 黄の背景 + 黒い三角と「!」（エラー）
+ *   LOST / ESTOP : 黄の背景 + 黒い三角と「!」（停止中：見失い / 緊急停止）。文字で区別する
  *   FOLLOW_OBSTACLE : 追従中と同じ緑の背景・三角・"FOLLOW" に、白い縦棒（前方の壁）と "OBSTACLE" を足す
  */
+#define STOP_YELLOW  LCD_RGB(255, 200, 0)   /* 停止中の背景色 */
 #define TEXT_SCALE   6          /* 5x7 を 6 倍 → 1 文字 30x42 px、字間 6 px */
 #define TEXT_TOP     170        /* 文字の上端 y（高さ 42 px → 下端 212。画面の高さは 240） */
 #define SUB_TEXT_SCALE 3        /* 障害物停止の補助文字 "OBSTACLE"。1 文字 15x21 px、字間 3 px */
@@ -192,9 +202,9 @@ static uint16_t state_pixel(LcdState s, int x, int y)
 
   switch (s) {
   case LCD_STATE_STOP:
-    if (text_on("STOP", x, y, TEXT_TOP, TEXT_SCALE))    return LCD_WHITE;
-    if (adx <= 40 && ady <= 40)   return LCD_WHITE;               /* 白い四角 */
-    return LCD_RGB(200, 0, 0);
+    if (text_on("STOP", x, y, TEXT_TOP, TEXT_SCALE))    return LCD_BLACK;
+    if (adx <= 40 && ady <= 40)   return LCD_BLACK;               /* 黒い四角 */
+    return STOP_YELLOW;
 
   case LCD_STATE_FOLLOW:
   case LCD_STATE_FOLLOW_OBSTACLE:
@@ -209,10 +219,11 @@ static uint16_t state_pixel(LcdState s, int x, int y)
     }
     return LCD_RGB(0, 150, 0);
 
-  case LCD_STATE_ERROR:
+  case LCD_STATE_LOST:
+  case LCD_STATE_ESTOP:
   default: {
-    const uint16_t yellow = LCD_RGB(255, 200, 0);
-    if (text_on("ERROR", x, y, TEXT_TOP, TEXT_SCALE))   return LCD_BLACK;
+    const uint16_t yellow = STOP_YELLOW;
+    if (text_on(s == LCD_STATE_LOST ? "LOST" : "ESTOP", x, y, TEXT_TOP, TEXT_SCALE))   return LCD_BLACK;
     if (y >= cy - 50 && y <= cy + 50 && adx <= (y - (cy - 50)) * 55 / 100) {  /* 黒い三角 */
       if (adx <= 6 && y >= cy - 15 && y <= cy + 25)  return yellow;   /* 「!」の棒 */
       if (adx <= 7 && y >= cy + 32 && y <= cy + 42)  return yellow;   /* 「!」の点 */
@@ -223,9 +234,11 @@ static uint16_t state_pixel(LcdState s, int x, int y)
   }
 }
 
-void Lcd_DrawState(LcdState s)
+int Lcd_DrawState(LcdState s)
 {
   uint8_t row[LCD_WIDTH * 2U];
+
+  s_spi_failed = 0;
 
   lcd_set_window(0, 0, LCD_WIDTH - 1U, LCD_HEIGHT - 1U);
   lcd_dc(1);
@@ -236,7 +249,8 @@ void Lcd_DrawState(LcdState s)
       row[2 * x]     = (uint8_t)(c >> 8);
       row[2 * x + 1] = (uint8_t)c;
     }
-    HAL_SPI_Transmit(&hspi2, row, sizeof row, LCD_SPI_TIMEOUT);
+    spi_tx(row, sizeof row);
   }
   lcd_cs(1);
+  return s_spi_failed ? 0 : 1;
 }
