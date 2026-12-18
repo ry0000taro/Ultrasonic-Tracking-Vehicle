@@ -576,7 +576,7 @@ static void Test_StateManagement(void)
         {
             Ultrasonic_Trigger(pair_id);
             pair_id = (pair_id + 1) % US_PAIR_NUM;
-            t_us += HEAD_US_PERIOD_MS;
+            t_us = now + HEAD_US_PERIOD_MS;     /* 液晶の描画で遅れても、遅れた分を連続発射しない（間隔 60ms を守る） */
         }
 
         /* 状態管理（10ms） */
@@ -994,10 +994,14 @@ static void Test_PositionControl(void)
     Serial_Print(g_tx_buf);
     if (!Serial_WaitEnter()) { Serial_Println("Cancelled."); return; }
 
-    /* 左右それぞれに制御器を持つ（今は同じ P ゲイン） */
+    /* 左右それぞれに制御器を持つ（同じゲイン。POS_KI = 0 なら P、POS_KD = 0 なら PI、どちらも > 0 なら PID 制御） */
     PosCtrl ctrl[2];
-    PosCtrl_Init(&ctrl[0], POS_KP);
-    PosCtrl_Init(&ctrl[1], POS_KP);
+    for (int i = 0; i < 2; i++)
+    {
+        PosCtrl_Init(&ctrl[i], POS_KP * POS_GAIN_SCALE);
+        PosCtrl_SetI(&ctrl[i], POS_KI * POS_GAIN_SCALE, (float)POS_LOOP_MS / 1000.0f, POS_INTEG_MAX);
+        PosCtrl_SetD(&ctrl[i], POS_KD * POS_GAIN_SCALE, (float)POS_LOOP_MS / 1000.0f);
+    }
 
     Encoder1_Reset();
     Encoder2_Reset();
@@ -1588,16 +1592,21 @@ static void Motor_Set(TIM_HandleTypeDef *h_in1, uint32_t ch_in1,
     __HAL_TIM_SET_COMPARE(h_in2, ch_in2, (duty_percent < 0) ? cmp : 0U);
 }
 
-/* Motor1: IN1=PA6 (TIM13_CH1), IN2=PA7 (TIM14_CH1) */
+/* 実機で確認（2026-12-18）：基板の配線上、Encoder1 の車輪（左）を回すのは PA1/PA0 側のモータ、
+ * Encoder2 の車輪（右）を回すのは PA6/PA7 側のモータだった。位置制御・速度制御・向き制御は
+ * 「Motor1 = Encoder1 の車輪（左）、Motor2 = Encoder2 の車輪（右）」の前提で書かれているので、
+ * 出力先をここで入れ替えて合わせる。 */
+
+/* Motor1（論理）= 左：IN1=PA1 (TIM2_CH2), IN2=PA0 (TIM2_CH1) */
 static void Motor1_Set(int16_t duty_percent)
 {
-    Motor_Set(&htim13, TIM_CHANNEL_1, &htim14, TIM_CHANNEL_1, duty_percent);
+    Motor_Set(&htim2, TIM_CHANNEL_2, &htim2, TIM_CHANNEL_1, duty_percent);
 }
 
-/* Motor2: IN1=PA1 (TIM2_CH2), IN2=PA0 (TIM2_CH1) */
+/* Motor2（論理）= 右：IN1=PA6 (TIM13_CH1), IN2=PA7 (TIM14_CH1) */
 static void Motor2_Set(int16_t duty_percent)
 {
-    Motor_Set(&htim2, TIM_CHANNEL_2, &htim2, TIM_CHANNEL_1, duty_percent);
+    Motor_Set(&htim13, TIM_CHANNEL_1, &htim14, TIM_CHANNEL_1, duty_percent);
 }
 
 /* ============================================================

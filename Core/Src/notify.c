@@ -47,7 +47,10 @@ int Notify_Display(DisplayMode mode)
   if (mode >= DISP_MODE_NUM) return 0;
   if (s_drawn_valid && s_drawn_mode == mode) return 0;
 
-  Lcd_DrawState(s_table[mode].lcd);
+  if (!Lcd_DrawState(s_table[mode].lcd)) {        /* SPI が失敗したら描画済みにせず、次の周期でやり直す */
+    s_drawn_valid = 0;
+    return 0;
+  }
   s_drawn_mode  = mode;
   s_drawn_valid = 1;
   return 1;

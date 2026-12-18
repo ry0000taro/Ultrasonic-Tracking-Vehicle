@@ -47,10 +47,8 @@ CubeMXで `.ioc` を編集したときは、CubeIDE で "Generate Code" する�
 `Core/Src/*.c` の `USER CODE` ブロック内のみを編集する(それ以外はCubeMXが上書きする)。
 
 - STM32CubeIDE: プロジェクトを開いて通常どおりビルド/デバッグ(st-link経由)。
-- `.github/workflows/ci.yml` は `platformio.ini` を前提に `pio test -e native` と
-  `pio run -e nucleo_f446re` を実行するが、**リポジトリに `platformio.ini` が存在しない**(PlatformIO環境は
-  まだ移行/整備されていない)。CI は現状このままでは動かない可能性が高い。PlatformIO化を前提にした変更を
-  する場合は、まず `platformio.ini` と `test/` の追加が必要。
+- ルートの `Makefile` で、CubeIDE を使わずに `arm-none-eabi-gcc` でビルド・リンクできる(`make`、出力は `build/`)。CubeIDE の Debug 構成と同じコンパイルオプション(`-Wall`)。書き込み・デバッグは CubeIDE で行う。`Core/Src` と HAL ドライバは `wildcard` で拾うので、ファイルを追加しても Makefile は直さなくてよい。
+- `.github/workflows/ci.yml` は、push / PR(`main`)で `gcc-arm-none-eabi` を入れて `make` を実行し、ビルドが通るかを確認する(実機での動作確認はしない)。PlatformIO は使っていない。
 
 テストフレームワークやネイティブ単体テストは未整備(`test/` ディレクトリなし)。
 
