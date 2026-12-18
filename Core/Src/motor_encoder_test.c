@@ -521,7 +521,7 @@ static void Test_StateManagement(void)
     Serial_Println("\r\n[TEST b] State management + LCD + buzzer (motors OFF)");
     Serial_Println("  Start: STOP (yellow, buzzer 1s/1s). Motor power OFF->ON -> FOLLOW (green, buzzer off).");
     Serial_Println("  FOLLOW: nothing within 300mm for 1 s -> STOP(LOST). Power OFF -> STOP(EMERGENCY).");
-    Serial_Println("  FOLLOW: inner sensor (d1/d2) <= 40mm -> FOLLOW+OBSTACLE (buzzer 2s/2s), resumes above 50mm.");
+    Serial_Println("  FOLLOW: inner sensor (d1/d2) <= 50mm -> FOLLOW+OBSTACLE (buzzer 2s/2s), resumes above 60mm.");
     Serial_Println("  Restart after LOST/EMERGENCY: power OFF->ON. Starting with the power already ON does not start.");
     Serial_Println("Press Enter to start, 'q' to stop...");
 
@@ -635,7 +635,7 @@ static uint8_t Serial_QuitPressed(void)
    Test c: 追従制御（Issue #48）。モータが回る。
    超音波 4 個 → 位置推定 → 位置P（追従距離 100mm を保つ目標速度 v*）→ 向き制御（左右に分ける）
    → 加速制限 → 左右それぞれの速度PI → モータ。状態管理（Test b と同じ）に従って動作・停止する。
-   開始はモータ電源の OFF→ON。モータ電源 OFF、見失い（1秒）、障害物（内側 40mm 以下）、'q' で止まる。
+   開始はモータ電源の OFF→ON。モータ電源 OFF、見失い（1秒）、障害物（内側 50mm 以下）、'q' で止まる。
    走行中は液晶を出さない（描画の約 0.12 秒、制御が止まるため。SOFT-13 の整理後に連動させる）。ブザーは鳴らす。
    ============================================================ */
 static void Test_FollowControl(void)
@@ -659,9 +659,17 @@ static void Test_FollowControl(void)
     Motor1_Set(0);
     Motor2_Set(0);
 
+    /* Enter が CRLF のとき、残りの LF が受信レジスタに残る。接続確認（約 240ms、受信を見ない）の間に 'q' が来ると
+     * オーバーランで失われるため、先に LF を読み捨てる。この間に 'q' が来ていたら終了する */
+    {
+        char extra = 0;
+        if (Serial_ReceiveChar(&extra, 20U) && (extra == 'q' || extra == 'Q')) { Serial_Println("Cancelled."); return; }
+    }
+
     Ultrasonic_Init();
     uint8_t ok_mask = 0U;
     int check = Ultrasonic_CheckConnection(&ok_mask);
+    if (Serial_QuitPressed()) { Serial_Println("Cancelled."); return; }   /* 接続確認中に押された 'q'（受信レジスタに 1 文字だけ保持される） */
     snprintf(g_tx_buf, sizeof(g_tx_buf), "# ultrasonic check: result=%d ok_mask=0x%02X\r\n", check, ok_mask);
     Serial_Print(g_tx_buf);
     if (drive && check != 0)
@@ -825,6 +833,7 @@ static void Test_FollowControl(void)
             else
             {
                 if (prev_ref <= 0.0f && t >= FOLLOW_KICK_MIN_MMPS) kick_end[i] = now + SPD_KICK_MS;   /* 止まっていた輪が動き出すとき、始動の強めの duty（目標がごく小さいときは出さない） */
+                if (t < FOLLOW_KICK_MIN_MMPS) kick_end[i] = 0U;   /* 始動中に目標が下限を下回ったら、始動の duty を解除して PI に戻す */
                 if (kick_end[i] != 0U && (int32_t)(now - kick_end[i]) < 0)
                 {
                     out = SPD_KICK_DUTY;
@@ -841,8 +850,20 @@ static void Test_FollowControl(void)
             duty[i] = out;
         }
         /* 毎周期、必ず出す（止めるときも 0 を出す。Motor_Set は緊急停止を見ないので、ここで 0 にする） */
-        Motor1_Set((int16_t)(motor_sign[0] * (int)(duty[0] + 0.5f)));
-        Motor2_Set((int16_t)(motor_sign[1] * (int)(duty[1] + 0.5f)));
+        /* 緊急停止の確認と PWM の書き込みを一体にする（割り込みが 0 にした直後に、計算済みの duty で上書きしない）。
+         * 書き込み中に停止が保留されたら、再開後に割り込み側が 0 にする */
+        __disable_irq();
+        if (EmergencyStop_IsActive())
+        {
+            Motor1_Set(0);
+            Motor2_Set(0);
+        }
+        else
+        {
+            Motor1_Set((int16_t)(motor_sign[0] * (int)(duty[0] + 0.5f)));
+            Motor2_Set((int16_t)(motor_sign[1] * (int)(duty[1] + 0.5f)));
+        }
+        __enable_irq();
 
         if ((int)st.display_mode != last_mode)
         {

@@ -16,8 +16,8 @@ CI(`.github/workflows/test.yml`)でも、push と PR のたびに同じコマン
 
 | ファイル | 対象 | 主な内容 |
 |---|---|---|
-| `test_state_manager.c` | `state_manager.c` | 起動直後は停止、OFF→ON で開始、電源 OFF で緊急停止、見失い 1 秒、障害物停止のヒステリシス(40mm/50mm)、要因の保持 |
-| `test_follow_controller.c` | `follow_controller.c` | 位置P(偏差×Kp)、不感帯 ±5mm、後退しない、速度上限、障害物の速度上限(5×(d−40)) |
+| `test_state_manager.c` | `state_manager.c` | 起動直後は停止、OFF→ON で開始、電源 OFF で緊急停止、見失い 1 秒、障害物停止のヒステリシス(50mm/60mm)、要因の保持 |
+| `test_follow_controller.c` | `follow_controller.c` | 位置P(偏差×Kp)、不感帯 ±5mm、後退しない、速度上限、障害物の速度上限(5×(d−50)) |
 | `test_heading_controller.c` | `heading_controller.c` | θ の符号、不感帯、速度差の上限、片側だけ検出のとき |
 | `test_speed_controller.c` | `speed_controller.c`、`position_controller.c` | PI の出力、積分の上限(アンチワインドアップ)、リセット |
 | `test_target_estimator.c` | `target_estimator.c` | 既知の位置から作った距離で位置を復元、検出範囲(20〜300mm)、有効なセンサが 2 個未満 |
@@ -45,5 +45,5 @@ int main(void) { RUN(test_xxx); return REPORT(); }
 
 - 状態・判定・制御の関数は、HAL を呼ばず、入力と時刻を引数で受け取る形にする(テストしやすくなる)
 - 時刻は `HAL_GetTick()` を直接呼ばず、引数 `now_ms` で渡す(「1 秒たった」を一瞬で再現できる)
-- 境界(ちょうど・1 つ手前・1 つ先)を狙う。例: 障害物 40mm、見失い 1000ms、不感帯 ±5mm
+- 境界(ちょうど・1 つ手前・1 つ先)を狙う。例: 障害物 50mm、見失い 1000ms、不感帯 ±5mm
 - ここにないもの(`ultrasonic.c`、`lcd.c`、`emergency_stop.c`、`notify.c`、モータ・エンコーダ)は、HAL に触るため実機で確認する

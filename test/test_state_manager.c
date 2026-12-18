@@ -195,21 +195,21 @@ static void test_obstacle_stop_and_hysteresis(void)
   uint32_t t = 0U;
   (void)start_following(&t);
 
-  StateOut o = step(1U, t += 10U, FAR_MM, 41.0f, FAR_MM, FAR_MM);
-  CHECK(o.obstacle_stop == 0U);                        /* 41mm はまだ止まらない */
+  StateOut o = step(1U, t += 10U, FAR_MM, 51.0f, FAR_MM, FAR_MM);
+  CHECK(o.obstacle_stop == 0U);                        /* 51mm はまだ止まらない */
   CHECK(o.enable == 1U);
 
   o = step(1U, t += 10U, FAR_MM, CFG_OBSTACLE_STOP_MM, FAR_MM, FAR_MM);
-  CHECK(o.obstacle_stop == 1U);                        /* 40mm 以下で停止 */
+  CHECK(o.obstacle_stop == 1U);                        /* 50mm 以下で停止 */
   CHECK(o.state == STATE_FOLLOW);                      /* 状態は追従中のまま（D-05） */
   CHECK(o.enable == 0U);
   CHECK(o.display_mode == DISP_FOLLOW_OBSTACLE);
 
-  o = step(1U, t += 10U, FAR_MM, 45.0f, FAR_MM, FAR_MM);
-  CHECK(o.obstacle_stop == 1U);                        /* 40mm と 50mm の間は、停止のまま（ヒステリシス） */
+  o = step(1U, t += 10U, FAR_MM, 55.0f, FAR_MM, FAR_MM);
+  CHECK(o.obstacle_stop == 1U);                        /* 50mm と 60mm の間は、停止のまま（ヒステリシス） */
 
   o = step(1U, t += 10U, FAR_MM, CFG_OBSTACLE_RESUME_MM, FAR_MM, FAR_MM);
-  CHECK(o.obstacle_stop == 1U);                        /* 50mm ちょうどはまだ解除しない（超えたら解除） */
+  CHECK(o.obstacle_stop == 1U);                        /* 60mm ちょうどはまだ解除しない（超えたら解除） */
 
   o = step(1U, t += 10U, FAR_MM, CFG_OBSTACLE_RESUME_MM + 1.0f, FAR_MM, FAR_MM);
   CHECK(o.obstacle_stop == 0U);

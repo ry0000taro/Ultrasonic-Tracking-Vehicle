@@ -24,8 +24,8 @@
    ============================================================ */
 #define CFG_FOLLOW_DIST_MM      100.0f  /* 追従距離（R40）。対象との距離をこの値に保つ */
 #define CFG_FOLLOW_DEADBAND_MM  5.0f    /* 追従の不感帯 ±[mm]（SOFT-03）。偏差がこの範囲なら動かない */
-#define CFG_OBSTACLE_STOP_MM    40.0f   /* 障害物停止：内側センサの近い方がこれ以下で停止（R41、D-15） */
-#define CFG_OBSTACLE_RESUME_MM  50.0f   /* 障害物停止の解除：これを超えたら解除（D-15） */
+#define CFG_OBSTACLE_STOP_MM    50.0f   /* 障害物停止：内側センサの近い方がこれ以下で停止（R41、SOFT-05）。基準はセンサ面で、前端基準の 20mm 補正は未実装（US-03） */
+#define CFG_OBSTACLE_RESUME_MM  60.0f   /* 障害物停止の解除：これを超えたら解除（SOFT-05） */
 #define CFG_DETECT_MAX_MM       300.0f  /* 対象を検出したとみなす距離の上限。見失い判定にも使う（US-03） */
 #define CFG_LOST_TIME_MS        1000U   /* 4個とも検出できない状態がこれだけ続いたら停止（R42、SOFT-06） */
 #define CFG_OBSTACLE_SLOPE      5.0f    /* 障害物の速度上限の傾き [mm/s / mm]（= 1/s）。上限 = 傾き × (距離 − 停止距離)（SOFT-05） */
