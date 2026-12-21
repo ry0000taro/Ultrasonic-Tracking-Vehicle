@@ -153,6 +153,10 @@ static void test_target_detected_flag_in_stop_state(void)
   CHECK(o.target_detected == 0U);
   o = step(0U, 50U, -1.0f, -1.0f, -1.0f, -1.0f);
   CHECK(o.target_detected == 0U);               /* 応答なしは検出なし */
+  o = step(0U, 60U, US_RANGE_MIN_MM, FAR_MM, FAR_MM, FAR_MM);
+  CHECK(o.target_detected == 1U);               /* 有効範囲の下限ちょうどは検出あり */
+  o = step(0U, 70U, US_RANGE_MIN_MM - 1.0f, FAR_MM, FAR_MM, FAR_MM);
+  CHECK(o.target_detected == 0U);               /* 有効範囲の下限未満は、近くても検出なし（範囲外） */
 }
 
 static void test_obstacle_detected_flag_in_stop_state(void)

@@ -755,10 +755,13 @@ static void Test_Production(void)
     Serial_Println("[RUN d] Done.");
 }
 
-/* 1 行表示（\r で同じ行を書き換えている）を消す。履歴として残す行を出す前に呼ぶ */
+#define STATUS_LINE_MS  200U    /* メニュー e の 1 行表示を書き換える間隔 [ms] */
+
+/* 1 行表示（\r で同じ行を書き換えている）を消す。履歴として残す行を出す前に呼ぶ。
+ * 1 行表示は 80 桁に収める（超えると折り返し、\r が折り返した行の先頭に戻って、前の行が残る） */
 static void StatusLine_Clear(void)
 {
-    Serial_Print("\r                                                                                                              \r");
+    Serial_Print("\r                                                                              \r");
 }
 
 /* ============================================================
@@ -776,8 +779,8 @@ static void Test_TargetDetect(void)
     Serial_Println("\r\n[TEST e] Target recognition at boot (motors OFF, no LCD, no buzzer)");
     Serial_Println("  Spec: boot = STOP. Power already ON at boot does NOT start. Target = any sensor <= 300mm.");
     Serial_Println("  Detection is shown even while STOP. Start = motor power OFF->ON. FOLLOW + 1 s without target -> LOST.");
-    Serial_Println("  One status line (rewritten every 200 ms): POWER / STATE / TARGET / OBSTACLE, then the 4 distances and X,Y.");
-    Serial_Println("    TARGET YES = any sensor <= 300mm.  OBSTACLE YES = inner sensor d1/d2 <= 40mm.  '*' after a distance = within 300mm.");
+    Serial_Println("  One status line (rewritten every 200 ms, fits in 80 columns): PWR / STATE / TGT / OBS, then the 4 distances and X,Y.");
+    Serial_Println("    TGT YES = any sensor <= 300mm.  OBS YES = inner sensor d1/d2 <= 40mm.  '*' after a distance = within 300mm.");
     Serial_Println("  Try: (1) boot with the target in front (2) move the target away/in (3) power OFF->ON (4) remove the target for 1 s.");
     Serial_Println("Press Enter to start, 'q' to stop...");
 
@@ -785,9 +788,18 @@ static void Test_TargetDetect(void)
 
     Motor1_Set(0);
     Motor2_Set(0);
+
+    /* Enter が CRLF のとき、残りの LF が受信レジスタに残る。接続確認（約 240ms、受信を見ない）の間に 'q' が来ると
+     * オーバーランで失われるため、先に LF を読み捨てる。この間に 'q' が来ていたら終了する */
+    {
+        char extra = 0;
+        if (Serial_ReceiveChar(&extra, 20U) && (extra == 'q' || extra == 'Q')) { Serial_Println("Cancelled."); return; }
+    }
+
     Ultrasonic_Init();
     uint8_t ok_mask = 0U;
     int check = Ultrasonic_CheckConnection(&ok_mask);
+    if (Serial_QuitPressed()) { Serial_Println("Cancelled."); return; }   /* 接続確認中に押された 'q' */
     snprintf(g_tx_buf, sizeof(g_tx_buf), "# ultrasonic check: result=%d ok_mask=0x%02X\r\n", check, ok_mask);
     Serial_Print(g_tx_buf);
 
@@ -822,6 +834,7 @@ static void Test_TargetDetect(void)
     int      prev_detect = -1;
     int      prev_mode   = -1;
     uint8_t  saw_start   = 0U;
+    uint8_t  power_rose  = 0U;      /* 1: モータ電源の OFF→ON があり、まだ開始（FOLLOW）で使っていない */
 
     while (1)
     {
@@ -852,6 +865,10 @@ static void Test_TargetDetect(void)
         State_Update(&in, &out);
 
         uint32_t t = now - t_start;
+
+        /* モータ電源の OFF→ON（開始の条件）を覚える。開始の判定で、本当に OFF→ON があったかを突き合わせる */
+        if (in.power_on && !prev_power) power_rose = 1U;
+        if (!in.power_on)               power_rose = 0U;
 
         /* 起動直後の最初の判定：停止中のままであること（電源がすでに ON でも開始しない） */
         if (first)
@@ -896,8 +913,16 @@ static void Test_TargetDetect(void)
                 if (out.display_mode == DISP_FOLLOW)
                 {
                     saw_start = 1U;
-                    Serial_Println(out.target_detected ? "   [OK] started by power OFF->ON, target recognized"
-                                                       : "   [OK] started by power OFF->ON (no target yet: LOST in 1 s)");
+                    if (!power_rose)
+                    {
+                        Serial_Println("   [NG] FOLLOW without the motor power OFF->ON");
+                    }
+                    else
+                    {
+                        Serial_Println(out.target_detected ? "   [OK] started by power OFF->ON, target recognized"
+                                                           : "   [OK] started by power OFF->ON (no target yet: LOST in 1 s)");
+                    }
+                    power_rose = 0U;                 /* この OFF→ON は、開始で使った */
                 }
                 else if (out.display_mode == DISP_LOST)
                 {
@@ -912,7 +937,7 @@ static void Test_TargetDetect(void)
             prev_mode = (int)out.display_mode;
         }
 
-        if (now - t_print >= HEAD_PRINT_MS * 4U)       /* 200ms ごとに、同じ行を書き換える */
+        if (now - t_print >= STATUS_LINE_MS)           /* 同じ行を書き換える */
         {
             t_print = now;
             char d[4][8];
@@ -923,7 +948,7 @@ static void Test_TargetDetect(void)
                 else                                                             snprintf(d[i], sizeof(d[i]), "%4d ", (int)dist[i]);
             }
             snprintf(g_tx_buf, sizeof(g_tx_buf),
-                     "\rPOWER %-3s | STATE %-6s | TARGET %-3s | OBSTACLE %-3s | d0%s d1%s d2%s d3%s | X%5d Y%5d   ",
+                     "\rPWR %-3s|%-6s|TGT %-3s|OBS %-3s|d0%s d1%s d2%s d3%s|X%5d Y%5d",
                      in.power_on ? "ON" : "OFF",
                      out.state == STATE_FOLLOW ? "FOLLOW" : "STOP",
                      out.target_detected ? "YES" : "no",
