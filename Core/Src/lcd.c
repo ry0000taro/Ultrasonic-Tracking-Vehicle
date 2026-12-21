@@ -30,11 +30,20 @@ static void lcd_cs(int level)    { HAL_GPIO_WritePin(LCD_CS_GPIO_Port,    LCD_CS
 static void lcd_dc(int level)    { HAL_GPIO_WritePin(LCD_DC_GPIO_Port,    LCD_DC_Pin,    level ? GPIO_PIN_SET : GPIO_PIN_RESET); }
 static void lcd_reset(int level) { HAL_GPIO_WritePin(LCD_RESET_GPIO_Port, LCD_RESET_Pin, level ? GPIO_PIN_SET : GPIO_PIN_RESET); }
 
+/* SPI 送信。失敗したら s_spi_failed を立てる（Lcd_DrawState が成否を返すため） */
+static int s_spi_failed;
+static void spi_tx(const uint8_t *data, uint16_t len)
+{
+  if (HAL_SPI_Transmit(&hspi2, (uint8_t *)data, len, LCD_SPI_TIMEOUT) != HAL_OK) {
+    s_spi_failed = 1;
+  }
+}
+
 static void lcd_write_cmd(uint8_t cmd)
 {
   lcd_dc(0);
   lcd_cs(0);
-  HAL_SPI_Transmit(&hspi2, &cmd, 1, LCD_SPI_TIMEOUT);
+  spi_tx(&cmd, 1);
   lcd_cs(1);
 }
 
@@ -42,7 +51,7 @@ static void lcd_write_data(const uint8_t *data, uint16_t len)
 {
   lcd_dc(1);
   lcd_cs(0);
-  HAL_SPI_Transmit(&hspi2, (uint8_t *)data, len, LCD_SPI_TIMEOUT);
+  spi_tx(data, len);
   lcd_cs(1);
 }
 
@@ -225,9 +234,11 @@ static uint16_t state_pixel(LcdState s, int x, int y)
   }
 }
 
-void Lcd_DrawState(LcdState s)
+int Lcd_DrawState(LcdState s)
 {
   uint8_t row[LCD_WIDTH * 2U];
+
+  s_spi_failed = 0;
 
   lcd_set_window(0, 0, LCD_WIDTH - 1U, LCD_HEIGHT - 1U);
   lcd_dc(1);
@@ -238,7 +249,8 @@ void Lcd_DrawState(LcdState s)
       row[2 * x]     = (uint8_t)(c >> 8);
       row[2 * x + 1] = (uint8_t)c;
     }
-    HAL_SPI_Transmit(&hspi2, row, sizeof row, LCD_SPI_TIMEOUT);
+    spi_tx(row, sizeof row);
   }
   lcd_cs(1);
+  return s_spi_failed ? 0 : 1;
 }

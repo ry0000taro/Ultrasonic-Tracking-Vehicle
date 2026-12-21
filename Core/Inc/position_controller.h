@@ -18,16 +18,28 @@
 typedef struct
 {
     float kp;       /* 比例ゲイン */
-    /* PI / PID にするときは、ki, kd と積分値・前回偏差などの内部状態をここに足す */
+    float ki;       /* 積分ゲイン（0 なら P 制御）。単位は kp x [1/s] */
+    float dt_s;     /* 制御周期 [s]（積分に使う） */
+    float i_max;    /* 積分項の上限（出力と同じ単位。アンチワインドアップ） */
+    float i_term;   /* 積分項（ki x 偏差の積分。出力と同じ単位） */
+    float kd;       /* 微分ゲイン（0 なら微分なし）。単位は kp x [s] */
+    float e_prev;   /* 前回の偏差 */
+    int   e_valid;  /* 1: e_prev が有効（Reset 直後の最初の 1 回は微分しない） */
 } PosCtrl;
 
 /* 制御器を初期化する（内部状態があればここで 0 にする） */
 void PosCtrl_Init(PosCtrl *c, float kp);
 
-/* 制御開始時などに内部状態を捨てる（P 制御では何もしない。PI / PID にしたとき積分値を 0 にする） */
+/* 積分を有効にして PI 制御にする。Init の後に呼ぶ。ki = 0 なら P 制御のまま */
+void PosCtrl_SetI(PosCtrl *c, float ki, float dt_s, float i_max);
+
+/* 微分を有効にして PID 制御にする。SetI の後に呼ぶ（dt_s は SetI と同じ値）。kd = 0 なら微分なし */
+void PosCtrl_SetD(PosCtrl *c, float kd, float dt_s);
+
+/* 制御開始時などに内部状態を捨てる（積分項を 0 に、前回の偏差を無効にする） */
 void PosCtrl_Reset(PosCtrl *c);
 
-/* 偏差を受け取り、ゲインをかけた操作量を返す */
+/* 偏差を受け取り、操作量 = kp x 偏差 + 積分項 + kd x 偏差の変化率 を返す（積分項は 0〜i_max に制限。後退しないので負にはしない） */
 float PosCtrl_Update(PosCtrl *c, float error);
 
 #endif /* POSITION_CONTROLLER_H */

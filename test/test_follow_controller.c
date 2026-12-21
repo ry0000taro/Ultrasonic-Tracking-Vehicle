@@ -124,20 +124,20 @@ static float limit(float d0, float d1, float d2, float d3, int nr0, int nr1, int
 
 static void test_speed_limit_slope(void)
 {
-  CHECK_NEAR(limit(1000, 100, 200, 1000, 0, 0, 0, 0), 300.0f, 1e-3);   /* 近い方 100 → 5 × (100 − 40) */
-  CHECK_NEAR(limit(1000, 200, 100, 1000, 0, 0, 0, 0), 300.0f, 1e-3);   /* 左右が入れ替わっても同じ */
-  CHECK_NEAR(limit(1000, 60, 1000, 1000, 0, 0, 0, 0), 100.0f, 1e-3);
+  CHECK_NEAR(limit(1000, 100, 200, 1000, 0, 0, 0, 0), 250.0f, 1e-3);   /* 近い方 100 → 5 × (100 − 50) */
+  CHECK_NEAR(limit(1000, 200, 100, 1000, 0, 0, 0, 0), 250.0f, 1e-3);   /* 左右が入れ替わっても同じ */
+  CHECK_NEAR(limit(1000, 60, 1000, 1000, 0, 0, 0, 0), 50.0f, 1e-3);
 }
 
 static void test_speed_limit_zero_at_and_below_stop_distance(void)
 {
-  CHECK_NEAR(limit(1000, 40, 1000, 1000, 0, 0, 0, 0), 0.0f, 1e-6);
-  CHECK_NEAR(limit(1000, 30, 1000, 1000, 0, 0, 0, 0), 0.0f, 1e-6);     /* 負にならない */
+  CHECK_NEAR(limit(1000, 50, 1000, 1000, 0, 0, 0, 0), 0.0f, 1e-6);
+  CHECK_NEAR(limit(1000, 40, 1000, 1000, 0, 0, 0, 0), 0.0f, 1e-6);     /* 負にならない */
 }
 
 static void test_speed_limit_capped_at_max(void)
 {
-  CHECK_NEAR(limit(1000, 140, 1000, 1000, 0, 0, 0, 0), CFG_SPEED_MAX_MMPS, 1e-3);   /* 5 × 100 = 500 */
+  CHECK_NEAR(limit(1000, 150, 1000, 1000, 0, 0, 0, 0), CFG_SPEED_MAX_MMPS, 1e-3);   /* 5 × 100 = 500 */
   CHECK_NEAR(limit(1000, 400, 400, 1000, 0, 0, 0, 0), CFG_SPEED_MAX_MMPS, 1e-3);    /* 500 を超えない */
 }
 
@@ -145,7 +145,7 @@ static void test_speed_limit_ignores_outer_and_invalid_sensors(void)
 {
   CHECK_NEAR(limit(30, 200, 200, 30, 0, 0, 0, 0), CFG_SPEED_MAX_MMPS, 1e-3);        /* 外側は見ない */
   CHECK_NEAR(limit(1000, 30, 200, 1000, 0, 1, 0, 0), CFG_SPEED_MAX_MMPS, 1e-3);     /* 無応答の内側は見ない（近い方は 200 → 800 → 500） */
-  CHECK_NEAR(limit(1000, 10, 100, 1000, 0, 0, 0, 0), 300.0f, 1e-3);                /* 20mm 未満は範囲外で見ない */
+  CHECK_NEAR(limit(1000, 10, 100, 1000, 0, 0, 0, 0), 250.0f, 1e-3);                /* 20mm 未満は範囲外で見ない */
   CHECK_NEAR(limit(1000, 100, 100, 1000, 0, 1, 1, 0), CFG_SPEED_MAX_MMPS, 1e-3);   /* 内側が 2 個とも無応答 → 上限なし */
 }
 
