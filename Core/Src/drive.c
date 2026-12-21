@@ -14,6 +14,19 @@ extern TIM_HandleTypeDef htim4;     /* Encoder2 */
 extern TIM_HandleTypeDef htim13;    /* Motor2（右）IN1 (PA6) */
 extern TIM_HandleTypeDef htim14;    /* Motor2（右）IN2 (PA7) */
 
+void Drive_Init(void)
+{
+    HAL_TIM_Encoder_Start(&htim1, TIM_CHANNEL_ALL);
+    HAL_TIM_Encoder_Start(&htim4, TIM_CHANNEL_ALL);
+    HAL_TIM_PWM_Start(&htim2,  TIM_CHANNEL_2);     /* Motor1（左）IN1 (PA1) */
+    HAL_TIM_PWM_Start(&htim2,  TIM_CHANNEL_1);     /* Motor1（左）IN2 (PA0) */
+    HAL_TIM_PWM_Start(&htim13, TIM_CHANNEL_1);     /* Motor2（右）IN1 (PA6) */
+    HAL_TIM_PWM_Start(&htim14, TIM_CHANNEL_1);     /* Motor2（右）IN2 (PA7) */
+
+    Motor1_Set(0);
+    Motor2_Set(0);
+}
+
 /* ============================================================
    Motor Control（TB67H450）
    positive -> forward (IN1=PWM, IN2=0) / negative -> reverse (IN1=0, IN2=PWM) / zero -> coast

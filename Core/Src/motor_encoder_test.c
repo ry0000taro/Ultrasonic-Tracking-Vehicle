@@ -7,8 +7,9 @@
   * （Motor*_Set, Encoder*_Get/Reset, Serial_*）を、ピン配置の変更だけで移植した。
   *
   * [ピン配置（原本 → 本プロジェクト）]
-  *  Motor1 IN1/IN2 : PA6/PA7 (TIM3 CH1/CH2)  -> PA6/PA7 (TIM13_CH1 / TIM14_CH1, AF9)
-  *  Motor2 IN1/IN2 : PA0/PA1 (TIM2)          -> PA1/PA0 (TIM2 CH2/CH1, CubeMX 生成の htim2。IN1=PA1, IN2=PA0)
+  *  Motor1（左）IN1/IN2 : PA1/PA0 (TIM2 CH2/CH1, CubeMX 生成の htim2)
+  *  Motor2（右）IN1/IN2 : PA6/PA7 (TIM13_CH1 / TIM14_CH1, AF9)
+  *  （実機で Encoder1=左・Encoder2=右 に合わせて入れ替え済み。詳細は drive.c）
   *  Encoder1 A/B   : PA8/PA9 (TIM1)          -> PA9/PA8 (TIM1 CH2=A相, CH1=B相, ラベル ENC1_A=PA9, ENC1_B=PA8, htim1)
   *  Encoder2 A/B   : PB6/PB7 (TIM4 CH1/CH2)  -> PB7/PB6 (TIM4 CH2=A相, CH1=B相, htim4)
   *  USART2         : PA2/PA3 (変更なし)
@@ -34,13 +35,7 @@
 #include <stdlib.h>
 #include <math.h>
 
-extern TIM_HandleTypeDef htim1;     /* Encoder1（CubeMX 生成） */
-extern TIM_HandleTypeDef htim2;     /* Motor2 PWM（CubeMX 生成） */
-extern TIM_HandleTypeDef htim4;     /* Encoder2（CubeMX 生成） */
 extern UART_HandleTypeDef huart2;   /* Serial（CubeMX 生成） */
-
-extern TIM_HandleTypeDef htim13;    /* Motor1 IN1 (PA6)（CubeMX 生成） */
-extern TIM_HandleTypeDef htim14;    /* Motor1 IN2 (PA7)（CubeMX 生成） */
 
 /* ============================================================
    Constants（原本のまま）
@@ -146,16 +141,7 @@ static void MotorEncoderTest_Init(void)
     enc1_gpio.Alternate = GPIO_AF1_TIM1;
     HAL_GPIO_Init(GPIOA, &enc1_gpio);
 
-    /* Encoder1: TIM1, Encoder2: TIM4, Motor2: TIM2（いずれも CubeMX 生成） */
-    HAL_TIM_Encoder_Start(&htim1, TIM_CHANNEL_ALL);
-    HAL_TIM_Encoder_Start(&htim4, TIM_CHANNEL_ALL);
-    HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_2);          /* Motor2 IN1 (PA1) */
-    HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_1);          /* Motor2 IN2 (PA0) */
-    HAL_TIM_PWM_Start(&htim13, TIM_CHANNEL_1);         /* Motor1 IN1 (PA6) */
-    HAL_TIM_PWM_Start(&htim14, TIM_CHANNEL_1);         /* Motor1 IN2 (PA7) */
-
-    Motor1_Set(0);
-    Motor2_Set(0);
+    Drive_Init();       /* エンコーダ・PWM タイマの開始と、モータ停止（drive.c） */
 }
 
 /* ============================================================
