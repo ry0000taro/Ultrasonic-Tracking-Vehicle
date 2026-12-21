@@ -113,7 +113,7 @@ void MotorEncoderTest_Run(void)
                 case 'd':
                 case 'D': Test_Production();        break;
                 default:
-                    Serial_Println("[!] Invalid input. Enter 1-9, a, b or c.");
+                    Serial_Println("[!] Invalid input. Enter 1-9 or a-d.");
                     break;
             }
             Print_Menu();
