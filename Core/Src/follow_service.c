@@ -161,8 +161,14 @@ uint8_t FollowService_Step(uint32_t now)
     uint32_t after = HAL_GetTick();
     s_t_prev = after;                          /* 止まっていた時間を dt に入れない */
     s_t_us   = after;                          /* 超音波の発火が遅れた分を、連続で取り戻さない */
-    s_snap.duty[0] = 0.0f;
-    s_snap.duty[1] = 0.0f;
+    /* 内部の制御の状態は reset_control() で 0 にした。ログ用の値も、前の周期のまま残さずにそろえる
+     * （走っているのに duty だけ 0、という行を出さない）。距離・位置・向きは速度や duty と関係しないので、前の周期の値のまま */
+    s_snap.v_ref = 0.0f;
+    for (int i = 0; i < 2; i++) {
+      s_snap.ref[i]   = 0.0f;
+      s_snap.speed[i] = 0.0f;
+      s_snap.duty[i]  = 0.0f;
+    }
     return 1U;
   }
 
