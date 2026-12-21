@@ -14,3 +14,10 @@ jobs:
 
     - name: Run unit tests (host gcc)
       run: make -C test
+
+    # 位置の急変を見失いにする設定（CFG_LOST_JUMP_ENABLE=1）側の分岐も試す。
+    # 既定は 0 なので、上の実行では、この側のテストは動かない。
+    - name: Run unit tests (host gcc, position jump enabled)
+      run: |
+        make -C test clean
+        make -C test CFLAGS="-std=c11 -Wall -Wextra -O0 -g -DCFG_LOST_JUMP_ENABLE=1"

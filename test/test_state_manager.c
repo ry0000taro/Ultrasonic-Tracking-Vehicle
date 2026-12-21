@@ -207,14 +207,14 @@ static void test_position_jump_flag(void)
   StateOut o = step_pos(1U, t + 10U, 1U, 0.0f, 100.0f);
   CHECK(o.position_jump == 0U);
 
-  /* 基準（t=10）から WINDOW_MS 後に、CFG_LOST_JUMP_MM を超えて動く */
+  /* 基準（t=20。追従の開始の次の周期で取る）から WINDOW_MS 後に、CFG_LOST_JUMP_MM を超えて動く */
   o = step_pos(1U, t + CFG_LOST_JUMP_WINDOW_MS, 1U, 0.0f, 100.0f + CFG_LOST_JUMP_MM + 10.0f);
   CHECK(o.position_jump == 1U);                    /* 確認用の表示は、停止の設定に関わらず出る */
 
   o = step_pos(1U, t + CFG_LOST_JUMP_WINDOW_MS + 10U, 1U, 0.0f, 100.0f + CFG_LOST_JUMP_MM + 10.0f);
   CHECK(o.position_jump == 1U);                    /* 保持時間のあいだは 1 のまま */
   o = step_pos(1U, t + CFG_LOST_JUMP_WINDOW_MS + CFG_LOST_JUMP_HOLD_MS, 1U, 0.0f, 100.0f + CFG_LOST_JUMP_MM + 10.0f);
-  CHECK(o.position_jump == 0U);                    /* 保持時間をすぎたら 0 */
+  CHECK(o.position_jump == 0U);                    /* 急変の検出から HOLD_MS ちょうど経った時刻で 0（保持は、その時刻の手前まで） */
 }
 
 static void test_position_jump_small_move_is_not_jump(void)
