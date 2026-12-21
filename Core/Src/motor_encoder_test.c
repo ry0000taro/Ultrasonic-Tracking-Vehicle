@@ -779,8 +779,9 @@ static void Test_TargetDetect(void)
     Serial_Println("\r\n[TEST e] Target recognition at boot (motors OFF, no LCD, no buzzer)");
     Serial_Println("  Spec: boot = STOP. Power already ON at boot does NOT start. Target = any sensor <= 300mm.");
     Serial_Println("  Detection is shown even while STOP. Start = motor power OFF->ON. FOLLOW + 1 s without target -> LOST.");
-    Serial_Println("  One status line (rewritten every 200 ms, fits in 80 columns): PWR / STATE / TGT / OBS, then the 4 distances and X,Y.");
-    Serial_Println("    TGT YES = any sensor <= 300mm.  OBS YES = inner sensor d1/d2 <= 40mm.  '*' after a distance = within 300mm.");
+    Serial_Println("  One status line (rewritten every 200 ms, fits in 80 columns): PWR / STATE / TGT / OBS / JMP, then d0 d1 d2 d3 and X,Y.");
+    Serial_Println("    TGT YES = any sensor <= 300mm.  OBS YES = inner sensor d1/d2 <= 40mm.  JMP YES = position jump.");
+    Serial_Println("    Distances are in the order d0 d1 d2 d3 ('--' = no response, '*' after a distance = within 300mm).");
     Serial_Println("  Try: (1) boot with the target in front (2) move the target away/in (3) power OFF->ON (4) remove the target for 1 s.");
     Serial_Println("Press Enter to start, 'q' to stop...");
 
@@ -832,6 +833,7 @@ static void Test_TargetDetect(void)
     uint8_t  first   = 1U;
     uint8_t  prev_power  = power0;
     int      prev_detect = -1;
+    int      prev_jump   = -1;
     int      prev_mode   = -1;
     uint8_t  saw_start   = 0U;
     uint8_t  power_rose  = 0U;      /* 1: モータ電源の OFF→ON があり、まだ開始（FOLLOW）で使っていない */
@@ -861,6 +863,9 @@ static void Test_TargetDetect(void)
 
         in.power_on = EmergencyStop_PowerOn();
         in.now_ms   = now;
+        in.est_valid = (uint8_t)(us.estimated ? 1U : 0U);
+        in.x_mm      = us.x_mm;
+        in.y_mm      = us.y_mm;
         for (int i = 0; i < US_SENSOR_NUM; i++) { in.dist_mm[i] = dist[i]; in.no_resp[i] = no_resp[i]; }
         State_Update(&in, &out);
 
@@ -890,6 +895,20 @@ static void Test_TargetDetect(void)
                      out.target_detected ? "DETECTED (<= 300mm)" : "NOT detected",
                      State_DisplayModeName(out.display_mode));
             Serial_Print(g_tx_buf);
+        }
+
+        /* 位置の急変を検出したとき（CFG_LOST_JUMP_ENABLE=0 のときも、確認のために出す） */
+        if ((int)out.position_jump != prev_jump)
+        {
+            if (prev_jump >= 0 && out.position_jump)
+            {
+                StatusLine_Clear();
+                snprintf(g_tx_buf, sizeof(g_tx_buf), "# t=%lu ms  position JUMP (> %d mm in %u ms)%s\r\n", (unsigned long)t,
+                         (int)CFG_LOST_JUMP_MM, (unsigned)CFG_LOST_JUMP_WINDOW_MS,
+                         CFG_LOST_JUMP_ENABLE ? (out.state == STATE_STOP && out.stop_cause == CAUSE_LOST ? "  -> LOST" : "") : "  (jump rule is disabled: shown only)");
+                Serial_Print(g_tx_buf);
+            }
+            prev_jump = (int)out.position_jump;
         }
 
         /* モータ電源が変わったとき */
@@ -943,16 +962,17 @@ static void Test_TargetDetect(void)
             char d[4][8];
             for (int i = 0; i < US_SENSOR_NUM; i++)
             {
-                if (no_resp[i])                                                  snprintf(d[i], sizeof(d[i]), "  --");
+                if (no_resp[i])                                                  snprintf(d[i], sizeof(d[i]), "   --");
                 else if (dist[i] <= CFG_DETECT_MAX_MM && dist[i] >= US_RANGE_MIN_MM) snprintf(d[i], sizeof(d[i]), "%4d*", (int)dist[i]);
                 else                                                             snprintf(d[i], sizeof(d[i]), "%4d ", (int)dist[i]);
             }
             snprintf(g_tx_buf, sizeof(g_tx_buf),
-                     "\rPWR %-3s|%-6s|TGT %-3s|OBS %-3s|d0%s d1%s d2%s d3%s|X%5d Y%5d",
+                     "\rPWR %-3s|%-6s|TGT %-3s|OBS %-3s|JMP %-3s|%s %s %s %s|X%5d Y%5d",
                      in.power_on ? "ON" : "OFF",
                      out.state == STATE_FOLLOW ? "FOLLOW" : "STOP",
                      out.target_detected ? "YES" : "no",
                      out.obstacle_detected ? "YES" : "no",
+                     out.position_jump ? "YES" : "no",
                      d[0], d[1], d[2], d[3],
                      us.estimated ? (int)us.x_mm : 0, us.estimated ? (int)us.y_mm : 0);
             Serial_Print(g_tx_buf);
