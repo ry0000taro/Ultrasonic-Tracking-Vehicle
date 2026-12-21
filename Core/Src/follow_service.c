@@ -104,18 +104,20 @@ int FollowService_Init(uint8_t drive, uint8_t lcd, uint8_t *ok_mask)
   s_pair_id = 0;
   s_prev_state = STATE_STOP;
 
+  /* 液晶の初期化と最初の描画（約 0.12 秒）を先に済ませ、時刻の基準はそのあとに取る。
+   * 先に取ると、最初の Step の dt が 0.1 秒に張り付き、状態管理のタイマーも描画の分だけ進んで始まる */
+  s_drawn_mode = -1;
+  if (s_lcd) {
+    Lcd_Init();
+    (void)Notify_Display(DISP_STOP);  /* 起動直後は停止中 */
+    s_drawn_mode = (int)DISP_STOP;
+  }
+  s_snap.mode = DISP_STOP;
+
   uint32_t now = HAL_GetTick();
   s_t_prev = now;
   s_t_us   = now;
   State_Init(EmergencyStop_PowerOn(), now);
-
-  s_drawn_mode = -1;
-  if (s_lcd) {
-    Lcd_Init();
-    (void)Notify_Display(DISP_STOP);  /* 起動直後は停止中。描画に約 0.12 秒かかる */
-    s_drawn_mode = (int)DISP_STOP;
-  }
-  s_snap.mode = DISP_STOP;
   return check;
 }
 

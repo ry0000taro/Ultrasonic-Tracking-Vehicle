@@ -9,11 +9,20 @@
   *
   * 液晶（lcd=1）: 描画に約 0.12 秒かかり、その間は制御が止まる。そこで表示モードが変わった周期だけ、
   * モータの出力を 0 にして、速度PI・加速制限・速度の履歴を初期化してから描く。描いた周期は
-  * Step が 1 を返す。呼び出し側は次の周期の基準時刻を now に取り直すこと（遅れを取り戻して連続で回さない）。
+  * Step が 1 を返す。呼び出し側は、now（ログの時刻）と次の周期の基準時刻を HAL_GetTick() で取り直すこと
+  * （遅れを取り戻して連続で回さない）。
+  *
+  * 注意:
+  *   - FollowService_Init() を呼ぶ前に、Step / Stop を呼ばないこと（パラメータや状態が未初期化のまま走る）。
+  *   - Init は、モータ電源 OFF での出力 0 ラッチ（緊急停止の監視）を有効にする。Init を呼んだら、
+  *     中止するときも、終わるときも、必ず FollowService_Stop() を呼んで、監視を無効に戻すこと。
   *
   * 使い方:
-  *   if (FollowService_Init(drive, lcd, &ok_mask) != 0 && drive) { 中止 }
-  *   loop { 10ms ごとに  if (FollowService_Step(HAL_GetTick())) t_next = HAL_GetTick(); }
+  *   if (FollowService_Init(drive, lcd, &ok_mask) != 0 && drive) { FollowService_Stop(); 中止 }
+  *   loop {
+  *     10ms ごとに  now = HAL_GetTick();
+  *                  if (FollowService_Step(now)) { now = HAL_GetTick(); t_next = now; }
+  *   }
   *   FollowService_Stop();
   ******************************************************************************
   */

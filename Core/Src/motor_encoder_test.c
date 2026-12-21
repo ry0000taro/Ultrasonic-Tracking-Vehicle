@@ -667,7 +667,11 @@ static void Follow_RunLoop(uint8_t drive, uint8_t lcd, uint8_t csv)
         if (stopped) break;
 
         uint32_t now = HAL_GetTick();
-        if (FollowService_Step(now)) t_next = HAL_GetTick();   /* 液晶を描いて止まっていた。遅れを取り戻して連続で回さない */
+        if (FollowService_Step(now))
+        {
+            now    = HAL_GetTick();     /* 液晶を描いて止まっていた。ログの時刻と次の周期の基準を、描き終わった時刻に取り直す */
+            t_next = now;               /* （遅れを取り戻して連続で回さない） */
+        }
 
         const FollowSnapshot *f = FollowService_Snapshot();
         if ((int)f->mode != last_mode)
