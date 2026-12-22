@@ -106,6 +106,14 @@ void MotorEncoderTest_Run(void)
         rx.Alternate = GPIO_AF7_USART2;
         HAL_GPIO_Init(GPIOA, &rx);
     }
+    {   /* 診断: 基板の LED(LD2, PA5)に、検出しているモータ電源の状態を出す（点灯 = 電源 ON と検出）。PC なしで確認できる */
+        GPIO_InitTypeDef led = {0};
+        led.Pin   = GPIO_PIN_5;
+        led.Mode  = GPIO_MODE_OUTPUT_PP;
+        led.Pull  = GPIO_NOPULL;
+        led.Speed = GPIO_SPEED_FREQ_LOW;
+        HAL_GPIO_Init(GPIOA, &led);
+    }
     s_quit_enabled = 0U;
     Serial_Println("\r\n[AUTORUN] Starting production run (d) without serial input.");
     /* 接続確認に失敗したら、成功するまでやり直す（起動直後はセンサの電源が安定していないことがある。
@@ -712,6 +720,9 @@ static uint8_t Follow_RunLoop(uint8_t drive, uint8_t lcd, uint8_t csv)
             if (Serial_QuitPressed()) stopped = 1U;
         }
         if (Serial_QuitPressed()) stopped = 1U;     /* 周期が遅れて待ちに入らなかったときも、毎周期かならず 1 回は確認する */
+#if CFG_AUTORUN_PRODUCTION
+        HAL_GPIO_WritePin(GPIOA, GPIO_PIN_5, EmergencyStop_PowerOn() ? GPIO_PIN_SET : GPIO_PIN_RESET);   /* 診断用 LD2 */
+#endif
         if (stopped) break;
 
         uint32_t now = HAL_GetTick();
