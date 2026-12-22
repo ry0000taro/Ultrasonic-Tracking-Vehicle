@@ -84,6 +84,7 @@ static uint8_t Serial_ReadNumber(uint32_t *value);
 void MotorEncoderTest_Run(void)
 {
     MotorEncoderTest_Init();
+
     Print_Menu();
 
     while (1)
@@ -469,16 +470,19 @@ static void Test_Lcd(void)
     Serial_Println("Press Enter to start, 'q' to cancel...");
     if (!Serial_WaitEnter()) { Serial_Println("Cancelled."); return; }
 
-    Lcd_Init();
+    int init_ok = Lcd_Init();
+    Serial_Println(init_ok ? "  Lcd_Init: SPI OK" : "  Lcd_Init: SPI TRANSMIT FAILED (check SPI2 / PB13 PB15)");
 
     /* 単色 赤→緑→青 を順に表示（表示されるか、色が合っているかの確認） */
     Serial_Println("  Fill: red -> green -> blue");
-    Lcd_FillScreen(LCD_RGB(255, 0, 0));
+    int fill_ok = Lcd_FillScreen(LCD_RGB(255, 0, 0));
     HAL_Delay(600);
-    Lcd_FillScreen(LCD_RGB(0, 255, 0));
+    fill_ok &= Lcd_FillScreen(LCD_RGB(0, 255, 0));
     HAL_Delay(600);
-    Lcd_FillScreen(LCD_RGB(0, 0, 255));
+    fill_ok &= Lcd_FillScreen(LCD_RGB(0, 0, 255));
     HAL_Delay(600);
+    Serial_Println(fill_ok ? "  Fill: SPI OK (if the screen stays white, the data is not reaching the LCD: check wiring)"
+                           : "  Fill: SPI TRANSMIT FAILED");
 
     /* 状態表示: 停止中 → 追従中 → 障害物停止 → 見失い → 緊急停止（各2秒） */
     Serial_Println("  State: STOP (yellow / square)");
@@ -663,6 +667,7 @@ static void Follow_RunLoop(uint8_t drive, uint8_t lcd, uint8_t csv)
     uint32_t t_print = t_start;
     uint8_t  stopped = 0U;
     int      last_mode = -1;
+    uint32_t last_lcd_fail = 0U;
 
     while (1)
     {
@@ -686,6 +691,13 @@ static void Follow_RunLoop(uint8_t drive, uint8_t lcd, uint8_t csv)
         {
             last_mode = (int)f->mode;
             snprintf(g_tx_buf, sizeof(g_tx_buf), "# t=%lu ms  %s\r\n", (unsigned long)(now - t_start), State_DisplayModeName(f->mode));
+            Serial_Print(g_tx_buf);
+        }
+
+        if (f->lcd_fail != last_lcd_fail)
+        {
+            last_lcd_fail = f->lcd_fail;
+            snprintf(g_tx_buf, sizeof(g_tx_buf), "# [!] LCD draw failed (SPI). count=%lu\r\n", (unsigned long)f->lcd_fail);
             Serial_Print(g_tx_buf);
         }
 

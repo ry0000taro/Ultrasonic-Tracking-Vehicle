@@ -26,10 +26,11 @@
 #define LCD_WHITE   0xFFFFU
 
 /* 液晶をハードウェアリセットして初期化する。CS/RESET/DC の GPIO 出力は CubeMX が設定済み。 */
-void Lcd_Init(void);
+/* SPI 送信がすべて成功したら 1、1回でも失敗したら 0 を返す（液晶が実際に受け取ったかまでは分からない）。 */
+int Lcd_Init(void);
 
-/* 画面全体を1色で塗りつぶす */
-void Lcd_FillScreen(uint16_t color);
+/* 画面全体を1色で塗りつぶす。戻り値は Lcd_Init と同じ */
+int Lcd_FillScreen(uint16_t color);
 
 /* 状態表示（停止中 / 追従中 / 追従中の障害物停止 / 見失い / 緊急停止）。「エラー」状態はない（D-04） */
 typedef enum {
