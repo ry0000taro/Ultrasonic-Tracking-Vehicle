@@ -109,8 +109,8 @@ int FollowService_Init(uint8_t drive, uint8_t lcd, uint8_t *ok_mask)
   s_drawn_mode = -1;
   if (s_lcd) {
     Lcd_Init();
-    (void)Notify_Display(DISP_STOP);  /* 起動直後は停止中 */
-    s_drawn_mode = (int)DISP_STOP;
+    /* 起動直後は停止中。失敗したら s_drawn_mode は -1 のままにして、最初の Step で描き直す */
+    if (Notify_Display(DISP_STOP)) s_drawn_mode = (int)DISP_STOP;
   }
   s_snap.mode = DISP_STOP;
 
@@ -159,8 +159,9 @@ uint8_t FollowService_Step(uint32_t now)
     Motor1_Set(0);
     Motor2_Set(0);
     reset_control();
-    (void)Notify_Display(s_st.display_mode);
-    s_drawn_mode = (int)s_st.display_mode;
+    /* 描けたときだけ「描画済み」にする。SPI が失敗したら s_drawn_mode を変えず、次の周期でやり直す */
+    if (Notify_Display(s_st.display_mode)) s_drawn_mode = (int)s_st.display_mode;
+    else                                   s_snap.lcd_fail++;
     uint32_t after = HAL_GetTick();
     s_t_prev = after;                          /* 止まっていた時間を dt に入れない */
     s_t_us   = after;                          /* 超音波の発火が遅れた分を、連続で取り戻さない */

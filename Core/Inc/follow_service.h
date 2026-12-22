@@ -44,6 +44,7 @@ typedef struct {
   float       ref[2];        /* 加速制限後の目標速度（左, 右）[mm/s] */
   float       speed[2];      /* 現在速度（左, 右）[mm/s] */
   float       duty[2];       /* モータへ出した duty（左, 右）[%] */
+  uint32_t    lcd_fail;      /* 液晶の描画（SPI 送信）に失敗した回数。増え続けるなら描けていない */
 } FollowSnapshot;
 
 /** 開始前の準備。モータを 0 にし、超音波・状態管理・報知を初期化する。lcd=1 なら液晶も初期化して STOP を描く。

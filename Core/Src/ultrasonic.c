@@ -52,7 +52,7 @@ typedef struct {
 } UsPin;
 
 /* センサ番号 -> ピンの表。添字がそのままセンサ番号。
- * 基板上の U1〜U4 の並びがセンサ0〜3（左から）と違う場合はここを並べ替える。 */
+ * 基板上の U1〜U4 の並びがセンサ0〜3（右から）と違う場合はここを並べ替える。 */
 static const UsPin s_pin[US_SENSOR_NUM] = {
   { GPIOC, GPIO_PIN_10, GPIO_PIN_0 },  /* センサ0 = U1 */
   { GPIOC, GPIO_PIN_11, GPIO_PIN_1 },  /* センサ1 = U2 */

@@ -37,8 +37,8 @@ typedef struct
 } HeadOut;
 
 /** 位置推定の結果から向きの誤差 θ [rad] を求める。
- *  us->estimated が 1 なら atan2(x, y)。0 のとき（案・TBD）は、左側（センサ0・1）だけ有効なら −theta_max、
- *  右側（2・3）だけ有効なら ＋theta_max、それ以外は 0。
+ *  us->estimated が 1 なら atan2(x, y)。0 のとき（案・TBD）は、左側（センサ2・3）だけ有効なら −theta_max、
+ *  右側（0・1）だけ有効なら ＋theta_max、それ以外は 0。
  *  0:成功 / -1:引数がNULL */
 int Heading_Angle(const UsResult *us, const HeadParam *param, float *theta);
 

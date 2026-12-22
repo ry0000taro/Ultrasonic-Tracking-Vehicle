@@ -47,6 +47,11 @@
 #define CFG_STATE_LOOP_MS       10U     /* 状態管理・見失い・障害物の判定・ブザーの周期 [ms] */
 #define CFG_DISPLAY_LOOP_MS     100U    /* 液晶の表示モード確認の周期 [ms]（描くのは変化したときだけ。LCD-06） */
 
+/* 暫定の回避策: 1 なら、表示を切り替える前に毎回 Lcd_Init() をやり直す（約 0.4 秒余計にかかり、その間モータは止まる）。
+ * 実機（メニュー b・d）で、これがないと 2 枚目以降（FOLLOW など）が出なかった。液晶コントローラの初期化が
+ * 最初の描画のあとで消えているらしい。電源・リセット線の原因が分かって直せたら 0 に戻す。 */
+#define CFG_LCD_REINIT_BEFORE_DRAW  1
+
 /* ブザー（R44、BZ-02〜BZ-04）。障害物停止の値は仮（D-10：実機で聞いて決める） */
 #define CFG_BUZZER_STOP_ON_MS       1000U   /* 停止中（見失い・緊急停止を含む）：ON の時間 */
 #define CFG_BUZZER_STOP_OFF_MS      1000U   /* 同：OFF の時間 */

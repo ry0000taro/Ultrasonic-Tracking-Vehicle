@@ -46,19 +46,19 @@ static void test_angle_from_position(void)
 static void test_angle_without_estimate_uses_detecting_side(void)
 {
   float th = 99.0f;
-  UsResult u = us_noest(80.0f, -1.0f, -1.0f, -1.0f);          /* 左側（0）だけ */
-  Heading_Angle(&u, &H, &th);
-  CHECK_NEAR(th, -H.theta_max, 1e-6);
-
-  u = us_noest(-1.0f, 90.0f, -1.0f, -1.0f);                   /* 左側（1）だけ */
-  Heading_Angle(&u, &H, &th);
-  CHECK_NEAR(th, -H.theta_max, 1e-6);
-
-  u = us_noest(-1.0f, -1.0f, 90.0f, -1.0f);                   /* 右側（2）だけ */
+  UsResult u = us_noest(80.0f, -1.0f, -1.0f, -1.0f);          /* 右側（0）だけ */
   Heading_Angle(&u, &H, &th);
   CHECK_NEAR(th, H.theta_max, 1e-6);
 
-  u = us_noest(-1.0f, -1.0f, -1.0f, 80.0f);                   /* 右側（3）だけ */
+  u = us_noest(-1.0f, 90.0f, -1.0f, -1.0f);                   /* 右側（1）だけ */
+  Heading_Angle(&u, &H, &th);
+  CHECK_NEAR(th, H.theta_max, 1e-6);
+
+  u = us_noest(-1.0f, -1.0f, 90.0f, -1.0f);                   /* 左側（2）だけ */
+  Heading_Angle(&u, &H, &th);
+  CHECK_NEAR(th, -H.theta_max, 1e-6);
+
+  u = us_noest(-1.0f, -1.0f, -1.0f, 80.0f);                   /* 左側（3）だけ */
   Heading_Angle(&u, &H, &th);
   CHECK_NEAR(th, H.theta_max, 1e-6);
 

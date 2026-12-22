@@ -4,7 +4,7 @@
 #include "minitest.h"
 #include "target_estimator.h"
 
-static const float SENSOR_X[US_SENSOR_NUM] = { -130.0f, -50.0f, 50.0f, 130.0f };
+static const float SENSOR_X[US_SENSOR_NUM] = { 130.0f, 50.0f, -50.0f, -130.0f };
 
 /* 点 (X, Y) にいる対象から、各センサまでの距離を求める（センサは y = 0 の線上） */
 static void dist_to(float X, float Y, float d[US_SENSOR_NUM])
@@ -72,8 +72,8 @@ static void test_uses_two_nearest_sensors_and_marks_invalid(void)
   UsResult u;
   dist_to(0.0f, 100.0f, d);
   no_resp_none(nr);
-  nr[0] = 1;                                                  /* 外側左は応答なし */
-  d[3] = 301.0f;                                              /* 外側右は検出範囲（300mm）の外 */
+  nr[0] = 1;                                                  /* 外側右は応答なし */
+  d[3] = 301.0f;                                              /* 外側左は検出範囲（300mm）の外 */
 
   TargetEst_Reset(100.0f);
   CHECK(TargetEst_Update(d, nr, &u) == 0);

@@ -18,9 +18,9 @@ int Heading_Angle(const UsResult *us, const HeadParam *param, float *theta)
         return 0;
     }
 
-    /* 推定できないとき：検出した側に大きくずれていると判断する（左側＝0・1、右側＝2・3） */
-    int left  = (us->dist_mm[0] >= 0.0f) || (us->dist_mm[1] >= 0.0f);
-    int right = (us->dist_mm[2] >= 0.0f) || (us->dist_mm[3] >= 0.0f);
+    /* 推定できないとき：検出した側に大きくずれていると判断する（左側＝2・3、右側＝0・1） */
+    int left  = (us->dist_mm[2] >= 0.0f) || (us->dist_mm[3] >= 0.0f);
+    int right = (us->dist_mm[0] >= 0.0f) || (us->dist_mm[1] >= 0.0f);
     if (left && !right)      *theta = -param->theta_max;
     else if (right && !left) *theta =  param->theta_max;
     else                     *theta = 0.0f;

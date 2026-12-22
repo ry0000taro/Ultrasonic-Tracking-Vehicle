@@ -75,8 +75,10 @@ static void lcd_set_window(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1)
 }
 
 /* ---- 公開 API ---- */
-void Lcd_Init(void)
+int Lcd_Init(void)
 {
+  s_spi_failed = 0;
+
   /* CS(PB12) / DC(PB14) / RESET(PA10) は CubeMX が GPIO 出力に設定済み。初期レベルだけ決める */
   lcd_cs(1);
   lcd_dc(0);
@@ -117,11 +119,13 @@ void Lcd_Init(void)
   HAL_Delay(120);
   lcd_write_cmd(CMD_DISPON);
   HAL_Delay(20);
+  return s_spi_failed ? 0 : 1;
 }
 
-void Lcd_FillScreen(uint16_t color)
+int Lcd_FillScreen(uint16_t color)
 {
   uint8_t row[LCD_WIDTH * 2U];
+  s_spi_failed = 0;
   for (uint16_t x = 0; x < LCD_WIDTH; x++) {
     row[2U * x]      = (uint8_t)(color >> 8);
     row[2U * x + 1U] = (uint8_t)color;
@@ -130,9 +134,10 @@ void Lcd_FillScreen(uint16_t color)
   lcd_dc(1);
   lcd_cs(0);
   for (uint16_t y = 0; y < LCD_HEIGHT; y++) {
-    HAL_SPI_Transmit(&hspi2, row, sizeof row, LCD_SPI_TIMEOUT);
+    spi_tx(row, sizeof row);
   }
   lcd_cs(1);
+  return s_spi_failed ? 0 : 1;
 }
 
 /* ---- 状態表示（停止中 / 追従中 / 追従中の障害物停止 / 見失い / 緊急停止）----
