@@ -44,7 +44,7 @@
 #define CFG_LOST_JUMP_HOLD_MS   1000U   /* 急変を検出したあと、StateOut.position_jump を 1 に保つ時間 [ms]（表示用） */
 
 /* 1: 起動したらシリアルの入力を待たず、メニュー d（本番実行）をそのまま始める。デバッガでの単独動作の確認用。
- *    開始はモータ電源の OFF→ON のまま。'q' が来る/超音波の接続確認に失敗すると、通常のメニューに戻る。
+ *    開始はモータ電源の OFF→ON のまま。超音波の接続確認に失敗したら、成功するまでやり直す。'q' では止まらない（止めるのはモータ電源の OFF）。
  *    ビルド時に -DCFG_AUTORUN_PRODUCTION=1 でも指定できる */
 #ifndef CFG_AUTORUN_PRODUCTION
 #define CFG_AUTORUN_PRODUCTION  0

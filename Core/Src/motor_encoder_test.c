@@ -79,6 +79,15 @@ static uint8_t Serial_WaitEnter(void);
 static uint8_t Serial_IsEnter(char c);
 static uint8_t Serial_ReadNumber(uint32_t *value);
 
+#if CFG_AUTORUN_PRODUCTION
+/* 自動起動中は 'q' で止めない。PC をつながないと ST-LINK の電源が入らず、受信ピン(PA3)が浮いて
+ * ノイズが 'q' になり、追従が止まることがあるため。止めるのはモータ電源の OFF（緊急停止）で行う */
+static uint8_t s_quit_enabled = 1U;
+#define QUIT_ENABLED() (s_quit_enabled)
+#else
+#define QUIT_ENABLED() (1U)
+#endif
+
 /* ============================================================
    Entry
    ============================================================ */
@@ -87,7 +96,17 @@ void MotorEncoderTest_Run(void)
     MotorEncoderTest_Init();
 
 #if CFG_AUTORUN_PRODUCTION
-    /* シリアルの入力なしで d を始める（Enter 待ちを省く）。終わったら（'q'・接続確認の失敗）通常のメニューに入る */
+    /* シリアルの入力なしで d を始める（Enter 待ちを省く）。接続確認に失敗したら成功するまでやり直す。'q' では止めない */
+    {   /* 受信ピンのプルアップ（CubeMX 生成は NOPULL。ST-LINK なしで浮かないようにする） */
+        GPIO_InitTypeDef rx = {0};
+        rx.Pin       = USART_RX_Pin;
+        rx.Mode      = GPIO_MODE_AF_PP;
+        rx.Pull      = GPIO_PULLUP;
+        rx.Speed     = GPIO_SPEED_FREQ_VERY_HIGH;
+        rx.Alternate = GPIO_AF7_USART2;
+        HAL_GPIO_Init(GPIOA, &rx);
+    }
+    s_quit_enabled = 0U;
     Serial_Println("\r\n[AUTORUN] Starting production run (d) without serial input.");
     /* 接続確認に失敗したら、成功するまでやり直す（起動直後はセンサの電源が安定していないことがある。
      * 端末がないと失敗に気づけず、STOP のまま止まって見えるため） */
@@ -96,6 +115,7 @@ void MotorEncoderTest_Run(void)
         Serial_Println("[AUTORUN] Ultrasonic check failed. Retrying in 1 s.");
         HAL_Delay(1000U);
     }
+    s_quit_enabled = 1U;
     Serial_Println("[AUTORUN] Ended. Falling back to the menu.");
 #endif
 
@@ -632,7 +652,7 @@ static uint8_t Serial_QuitPressed(void)
     if (__HAL_UART_GET_FLAG(&huart2, UART_FLAG_ORE) || __HAL_UART_GET_FLAG(&huart2, UART_FLAG_RXNE))
     {
         char key = (char)(huart2.Instance->DR & 0xFFU);
-        return (key == 'q' || key == 'Q') ? 1U : 0U;
+        return (QUIT_ENABLED() && (key == 'q' || key == 'Q')) ? 1U : 0U;
     }
     return 0U;
 }
