@@ -64,7 +64,7 @@ static void reset_control(void)
   s_hist_n = 0U;
 }
 
-int FollowService_Init(uint8_t drive, uint8_t lcd, uint8_t *ok_mask)
+void FollowService_Init(uint8_t drive, uint8_t lcd)
 {
   s_drive = drive;
   s_lcd   = lcd;
@@ -73,9 +73,6 @@ int FollowService_Init(uint8_t drive, uint8_t lcd, uint8_t *ok_mask)
   Motor2_Set(0);
 
   Ultrasonic_Init();
-  uint8_t mask = 0U;
-  int check = Ultrasonic_CheckConnection(&mask);
-  if (ok_mask != NULL) *ok_mask = mask;
 
   s_hp = (HeadParam){ HEAD_DEAD_RAD, HEAD_K_THETA, HEAD_DIFF_MAX, HEAD_THETA_MAX };
   s_fp = (FollowParam){ CFG_FOLLOW_DIST_MM, CFG_FOLLOW_DEADBAND_MM, FOLLOW_KP, CFG_SPEED_MAX_MMPS };
@@ -118,7 +115,6 @@ int FollowService_Init(uint8_t drive, uint8_t lcd, uint8_t *ok_mask)
   s_t_prev = now;
   s_t_us   = now;
   State_Init(EmergencyStop_PowerOn(), now);
-  return check;
 }
 
 uint8_t FollowService_Step(uint32_t now)
