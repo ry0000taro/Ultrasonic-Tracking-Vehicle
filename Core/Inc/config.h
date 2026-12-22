@@ -43,6 +43,13 @@
 #define CFG_LOST_JUMP_RESEED_MS 500U    /* 位置が取れない時間がこれを超えたら、比べずに基準を取り直す [ms]（古い位置と比べない） */
 #define CFG_LOST_JUMP_HOLD_MS   1000U   /* 急変を検出したあと、StateOut.position_jump を 1 に保つ時間 [ms]（表示用） */
 
+/* 1: 起動したらシリアルの入力を待たず、メニュー d（本番実行）をそのまま始める。デバッガでの単独動作の確認用。
+ *    開始はモータ電源の OFF→ON のまま。'q' が来る/超音波の接続確認に失敗すると、通常のメニューに戻る。
+ *    ビルド時に -DCFG_AUTORUN_PRODUCTION=1 でも指定できる */
+#ifndef CFG_AUTORUN_PRODUCTION
+#define CFG_AUTORUN_PRODUCTION  0
+#endif
+
 /* 周期（Notion「関数一覧」7章。SOFT-13 で実行コンテキストを決めるまでは、メインループで回す） */
 #define CFG_STATE_LOOP_MS       10U     /* 状態管理・見失い・障害物の判定・ブザーの周期 [ms] */
 #define CFG_DISPLAY_LOOP_MS     100U    /* 液晶の表示モード確認の周期 [ms]（描くのは変化したときだけ。LCD-06） */

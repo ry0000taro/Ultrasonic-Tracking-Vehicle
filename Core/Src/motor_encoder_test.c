@@ -71,6 +71,7 @@ static void Test_Ultrasonic(void);
 static void Test_SwitchDetect(void);
 static void Test_EmergencyStop(void);
 static void Print_Menu(void);
+static void Follow_RunLoop(uint8_t drive, uint8_t lcd, uint8_t csv);
 static void Serial_Print(const char *str);
 static void Serial_Println(const char *str);
 static uint8_t Serial_ReceiveChar(char *c, uint32_t timeout_ms);
@@ -84,6 +85,13 @@ static uint8_t Serial_ReadNumber(uint32_t *value);
 void MotorEncoderTest_Run(void)
 {
     MotorEncoderTest_Init();
+
+#if CFG_AUTORUN_PRODUCTION
+    /* シリアルの入力なしで d を始める（Enter 待ちを省く）。終わったら（'q'・接続確認の失敗）通常のメニューに入る */
+    Serial_Println("\r\n[AUTORUN] Starting production run (d) without serial input.");
+    Follow_RunLoop(1U, 1U, 0U);
+    Serial_Println("[AUTORUN] Ended. Falling back to the menu.");
+#endif
 
     Print_Menu();
 
