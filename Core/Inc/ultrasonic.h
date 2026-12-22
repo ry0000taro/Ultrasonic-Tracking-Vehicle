@@ -43,7 +43,8 @@ void Ultrasonic_EXTI_Callback(uint16_t gpio_pin);
 /** 接続確認。センサを1個ずつ順に鳴らし、応答して距離が 20〜4000mm に入るかを調べる。
  *  ok_mask: bit i = 1 ならセンサ i が正常（NULL可）。
  *  0:4個とも正常 / -1:応答のないセンサあり。
- *  周期計測（Ultrasonic_Trigger）を始める前に呼ぶ。約 4 x 60ms かかる。 */
+ *  周期計測（Ultrasonic_Trigger）を始める前に呼ぶ。約 4 x 60ms かかる。
+ *  現在は動作確認メニュー 3 だけが呼ぶ（a 以降のテストと本番では呼ばない）。 */
 int Ultrasonic_CheckConnection(uint8_t *ok_mask);
 
 #ifdef __cplusplus

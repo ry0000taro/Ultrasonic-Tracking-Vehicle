@@ -25,7 +25,7 @@
   *       Echo が立ち上がった時刻と立ち下がった時刻の差がパルス幅になる。
   *
   * ■ 使い方（流れ）
-  *   起動時 : Ultrasonic_Init() -> Ultrasonic_CheckConnection() で接続確認
+  *   起動時 : Ultrasonic_Init()（接続確認 Ultrasonic_CheckConnection() は、動作確認メニュー 3 だけが使う）
   *   周期処理: 60ms ごとに Ultrasonic_Trigger(0), Trigger(1), Trigger(0)...
   *   割り込み: Echo ピンが変化するたびに Ultrasonic_EXTI_Callback() が呼ばれ、
   *             距離が自動で保存される
@@ -219,7 +219,8 @@ void Ultrasonic_EXTI_Callback(uint16_t gpio_pin)
 
 /**
   * @brief  接続確認。センサを1個ずつ鳴らし、距離が返ってくるかを調べる。
-  *         周期計測(Ultrasonic_Trigger)を始める前に1回呼ぶ。約 4 x 60ms かかる。
+  *         周期計測(Ultrasonic_Trigger)を始める前に呼ぶ。約 4 x 60ms かかる。
+  *         現在は動作確認メニュー 3 だけが呼ぶ（a 以降のテストと本番では呼ばない）。
   *         1個ずつ鳴らすのは、音の混信で配線ミスを見逃さないため。
   * @param  ok_mask  結果。bit i = 1 ならセンサ i が正常。
   *                  例: 0x0B(1011) -> センサ0,1,3 は正常、センサ2 は応答なし。NULL 可

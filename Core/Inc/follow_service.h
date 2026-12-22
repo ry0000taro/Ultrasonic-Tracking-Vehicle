@@ -18,7 +18,7 @@
   *     中止するときも、終わるときも、必ず FollowService_Stop() を呼んで、監視を無効に戻すこと。
   *
   * 使い方:
-  *   if (FollowService_Init(drive, lcd, &ok_mask) != 0 && drive) { FollowService_Stop(); 中止 }
+  *   FollowService_Init(drive, lcd);
   *   loop {
   *     10ms ごとに  now = HAL_GetTick();
   *                  if (FollowService_Step(now)) { now = HAL_GetTick(); t_next = now; }
@@ -47,9 +47,8 @@ typedef struct {
 } FollowSnapshot;
 
 /** 開始前の準備。モータを 0 にし、超音波・状態管理・報知を初期化する。lcd=1 なら液晶も初期化して STOP を描く。
- *  超音波の接続確認の結果を返す（0:全部応答 / 0 以外:応答しないセンサあり。ok_mask は応答したセンサのビット）。
- *  drive=0 なら、モータは回さない（モニタだけ）。応答しないセンサがあっても、中止するかどうかは呼び出し側が決める。 */
-int FollowService_Init(uint8_t drive, uint8_t lcd, uint8_t *ok_mask);
+ *  超音波の接続確認はしない。drive=0 なら、モータは回さない（モニタだけ）。 */
+void FollowService_Init(uint8_t drive, uint8_t lcd);
 
 /** 1 周期進める。now は HAL_GetTick() の値。液晶を描いて制御が止まったら 1、そうでなければ 0 を返す。 */
 uint8_t FollowService_Step(uint32_t now);

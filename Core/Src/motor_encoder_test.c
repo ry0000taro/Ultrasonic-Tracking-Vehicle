@@ -627,29 +627,13 @@ static uint8_t Serial_QuitPressed(void)
    ============================================================ */
 static void Follow_RunLoop(uint8_t drive, uint8_t lcd, uint8_t csv)
 {
-    /* Enter が CRLF のとき、残りの LF が受信レジスタに残る。接続確認（約 240ms、受信を見ない）の間に 'q' が来ると
-     * オーバーランで失われるため、先に LF を読み捨てる。この間に 'q' が来ていたら終了する */
+    /* Enter が CRLF のとき、残りの LF が受信レジスタに残る。先に LF を読み捨てる。この間に 'q' が来ていたら終了する */
     {
         char extra = 0;
         if (Serial_ReceiveChar(&extra, 20U) && (extra == 'q' || extra == 'Q')) { Serial_Println("Cancelled."); return; }
     }
 
-    uint8_t ok_mask = 0U;
-    int check = FollowService_Init(drive, lcd, &ok_mask);
-    if (Serial_QuitPressed())   /* 接続確認中に押された 'q'（受信レジスタに 1 文字だけ保持される） */
-    {
-        FollowService_Stop();
-        Serial_Println("Cancelled.");
-        return;
-    }
-    snprintf(g_tx_buf, sizeof(g_tx_buf), "# ultrasonic check: result=%d ok_mask=0x%02X\r\n", check, ok_mask);
-    Serial_Print(g_tx_buf);
-    if (drive && check != 0)
-    {
-        Serial_Println("# [!] Some sensors do not respond. Aborted (motors were not started).");
-        FollowService_Stop();
-        return;
-    }
+    FollowService_Init(drive, lcd);
 
     Serial_Println(drive ? "# DRIVE mode. Waiting for the motor power OFF->ON to start."
                          : "# MONITOR mode (motors off).");
@@ -790,19 +774,13 @@ static void Test_TargetDetect(void)
     Motor1_Set(0);
     Motor2_Set(0);
 
-    /* Enter が CRLF のとき、残りの LF が受信レジスタに残る。接続確認（約 240ms、受信を見ない）の間に 'q' が来ると
-     * オーバーランで失われるため、先に LF を読み捨てる。この間に 'q' が来ていたら終了する */
+    /* Enter が CRLF のとき、残りの LF が受信レジスタに残る。先に LF を読み捨てる。この間に 'q' が来ていたら終了する */
     {
         char extra = 0;
         if (Serial_ReceiveChar(&extra, 20U) && (extra == 'q' || extra == 'Q')) { Serial_Println("Cancelled."); return; }
     }
 
     Ultrasonic_Init();
-    uint8_t ok_mask = 0U;
-    int check = Ultrasonic_CheckConnection(&ok_mask);
-    if (Serial_QuitPressed()) { Serial_Println("Cancelled."); return; }   /* 接続確認中に押された 'q' */
-    snprintf(g_tx_buf, sizeof(g_tx_buf), "# ultrasonic check: result=%d ok_mask=0x%02X\r\n", check, ok_mask);
-    Serial_Print(g_tx_buf);
 
     EmergencyStop_Clear();
     EmergencyStop_Enable(1U);           /* モータ電源 OFF で出力を止める（このテストではモータは回さない） */
@@ -1455,17 +1433,8 @@ static void Test_HeadingControl(void)
         Serial_Println("\r\nMonitor only. Motors stay off. 'q' to stop.");
     }
 
-    /* 超音波の準備と接続確認 */
+    /* 超音波の準備 */
     Ultrasonic_Init();
-    uint8_t ok_mask = 0U;
-    int check = Ultrasonic_CheckConnection(&ok_mask);
-    snprintf(g_tx_buf, sizeof(g_tx_buf), "# ultrasonic check: result=%d ok_mask=0x%02X\r\n", check, ok_mask);
-    Serial_Print(g_tx_buf);
-    if (drive && check != 0)
-    {
-        Serial_Println("# [!] Some sensors do not respond. Aborted (motors were not started).");
-        return;
-    }
 
     const HeadParam hp = { HEAD_DEAD_RAD, HEAD_K_THETA, HEAD_DIFF_MAX, HEAD_THETA_MAX };
     const float mm_per_count[2] = { MM_PER_COUNT_1, MM_PER_COUNT_2 };
