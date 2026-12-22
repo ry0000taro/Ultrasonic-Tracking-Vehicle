@@ -71,7 +71,7 @@ static void Test_Ultrasonic(void);
 static void Test_SwitchDetect(void);
 static void Test_EmergencyStop(void);
 static void Print_Menu(void);
-static void Follow_RunLoop(uint8_t drive, uint8_t lcd, uint8_t csv);
+static uint8_t Follow_RunLoop(uint8_t drive, uint8_t lcd, uint8_t csv);
 static void Serial_Print(const char *str);
 static void Serial_Println(const char *str);
 static uint8_t Serial_ReceiveChar(char *c, uint32_t timeout_ms);
@@ -89,7 +89,13 @@ void MotorEncoderTest_Run(void)
 #if CFG_AUTORUN_PRODUCTION
     /* シリアルの入力なしで d を始める（Enter 待ちを省く）。終わったら（'q'・接続確認の失敗）通常のメニューに入る */
     Serial_Println("\r\n[AUTORUN] Starting production run (d) without serial input.");
-    Follow_RunLoop(1U, 1U, 0U);
+    /* 接続確認に失敗したら、成功するまでやり直す（起動直後はセンサの電源が安定していないことがある。
+     * 端末がないと失敗に気づけず、STOP のまま止まって見えるため） */
+    while (Follow_RunLoop(1U, 1U, 0U))
+    {
+        Serial_Println("[AUTORUN] Ultrasonic check failed. Retrying in 1 s.");
+        HAL_Delay(1000U);
+    }
     Serial_Println("[AUTORUN] Ended. Falling back to the menu.");
 #endif
 
@@ -637,13 +643,14 @@ static uint8_t Serial_QuitPressed(void)
    lcd=1 のときは、表示モードが変わった周期に液晶を描く（約 0.12 秒、制御が止まる。止める前にモータは 0 にしてある）。
    csv=1 のときは、毎周期の値を CSV で出す（調整用）。csv=0 のときは、表示モードが変わったときの 1 行だけ。
    ============================================================ */
-static void Follow_RunLoop(uint8_t drive, uint8_t lcd, uint8_t csv)
+/* 戻り値: 1 = 超音波の接続確認に失敗して始めなかった / 0 = それ以外（'q' で止めた、など） */
+static uint8_t Follow_RunLoop(uint8_t drive, uint8_t lcd, uint8_t csv)
 {
     /* Enter が CRLF のとき、残りの LF が受信レジスタに残る。接続確認（約 240ms、受信を見ない）の間に 'q' が来ると
      * オーバーランで失われるため、先に LF を読み捨てる。この間に 'q' が来ていたら終了する */
     {
         char extra = 0;
-        if (Serial_ReceiveChar(&extra, 20U) && (extra == 'q' || extra == 'Q')) { Serial_Println("Cancelled."); return; }
+        if (Serial_ReceiveChar(&extra, 20U) && (extra == 'q' || extra == 'Q')) { Serial_Println("Cancelled."); return 0U; }
     }
 
     uint8_t ok_mask = 0U;
@@ -652,7 +659,7 @@ static void Follow_RunLoop(uint8_t drive, uint8_t lcd, uint8_t csv)
     {
         FollowService_Stop();
         Serial_Println("Cancelled.");
-        return;
+        return 0U;
     }
     snprintf(g_tx_buf, sizeof(g_tx_buf), "# ultrasonic check: result=%d ok_mask=0x%02X\r\n", check, ok_mask);
     Serial_Print(g_tx_buf);
@@ -660,7 +667,7 @@ static void Follow_RunLoop(uint8_t drive, uint8_t lcd, uint8_t csv)
     {
         Serial_Println("# [!] Some sensors do not respond. Aborted (motors were not started).");
         FollowService_Stop();
-        return;
+        return 1U;
     }
 
     Serial_Println(drive ? "# DRIVE mode. Waiting for the motor power OFF->ON to start."
@@ -726,6 +733,7 @@ static void Follow_RunLoop(uint8_t drive, uint8_t lcd, uint8_t csv)
 
     FollowService_Stop();
     Serial_Println("# Stopped by user ('q').");
+    return 0U;
 }
 
 /* ============================================================
