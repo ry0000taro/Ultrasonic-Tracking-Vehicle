@@ -9,9 +9,9 @@
 #include "config.h"
 #include <stddef.h>
 
-/* センサ番号 0:外側左 1:内側左 2:内側右 3:外側右（ultrasonic.h） */
-#define INNER_LEFT   1
-#define INNER_RIGHT  2
+/* センサ番号 0:外側右 1:内側右 2:内側左 3:外側左（ultrasonic.h） */
+#define INNER_LEFT   2
+#define INNER_RIGHT  1
 
 int Follow_Control(const UsResult *us, uint8_t enable, float speed_limit, const FollowParam *param, FollowOut *out)
 {

@@ -7,9 +7,9 @@
 #include "state_manager.h"
 #include "config.h"
 
-/* センサ番号 0:外側左 1:内側左 2:内側右 3:外側右（ultrasonic.h）。障害物は内側 2 個で見る */
-#define INNER_LEFT   1
-#define INNER_RIGHT  2
+/* センサ番号 0:外側右 1:内側右 2:内側左 3:外側左（ultrasonic.h）。障害物は内側 2 個で見る */
+#define INNER_LEFT   2
+#define INNER_RIGHT  1
 
 static State     s_state;
 static StopCause s_cause;
