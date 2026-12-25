@@ -10,8 +10,9 @@
 #include <stddef.h>
 
 /* センサの取り付け位置 x_i [mm]（台車中心から右が＋）。
+ * 実機で左右が逆に推定されたため、番号0側を右（＋）にしている（2026-12-25）。
  * TODO(US-06): 図面から読んだ仮の値。実機で測って置き換える。 */
-static const float s_sensor_x[US_SENSOR_NUM] = { -130.0f, -50.0f, 50.0f, 130.0f };
+static const float s_sensor_x[US_SENSOR_NUM] = { 130.0f, 50.0f, -50.0f, -130.0f };
 
 #define TE_MAX_ITER     4       /* 反復回数の上限 */
 #define TE_CONV_MM      0.5f    /* |Δ| がこれ未満なら収束 */
