@@ -64,6 +64,7 @@ static void Test_StateManagement(void);
 static void Test_FollowControl(void);
 static void Test_Production(void);
 static void Test_TargetDetect(void);
+static void Test_RoundTrip(void);
 static void Test_Encoder_Monitor(void);
 static void Test_Buzzer(void);
 static void Test_Lcd(void);
@@ -115,8 +116,10 @@ void MotorEncoderTest_Run(void)
                 case 'D': Test_Production();        break;
                 case 'e':
                 case 'E': Test_TargetDetect();      break;
+                case 'f':
+                case 'F': Test_RoundTrip();         break;
                 default:
-                    Serial_Println("[!] Invalid input. Enter 1-9 or a-e.");
+                    Serial_Println("[!] Invalid input. Enter 1-9 or a-f.");
                     break;
             }
             Print_Menu();
@@ -174,6 +177,7 @@ static void Print_Menu(void)
     Serial_Println(" c : Follow control (ultrasonic -> position P -> heading -> speed PI, Motor1 + Motor2, CSV log, no LCD)");
     Serial_Println(" d : Production run (same as c + LCD + buzzer, quiet log)");
     Serial_Println(" e : Target recognition at boot (shows detection while STOP, checks the startup spec, motors OFF)");
+    Serial_Println(" f : Round trip (go 1 m, turn 180 deg in place, come back 1 m, Motor1 + Motor2)");
     Serial_Println("------------------------------------------------");
     Serial_Print  (" Enter number > ");
 }
@@ -755,7 +759,115 @@ static void Test_Production(void)
     Serial_Println("[RUN d] Done.");
 }
 
-#define STATUS_LINE_MS  200U    /* メニュー e の 1 行表示を書き換える間隔 [ms] */
+/* ============================================================
+   Test f: 往復走行（まっすぐ RT_DIST_MM → その場で 180° 旋回 → RT_DIST_MM 戻る）。モータが回る。
+   各区間は位置制御テスト（Test 5）と同じ制御で、左右の輪がそれぞれ決められた距離だけ進んだら止める。
+   旋回は、左輪を後退・右輪を前進させ（左回り）、各輪が π × トレッド ÷ 2 だけ進んだら 180°。
+   トレッド（RT_TREAD_MM）は仮の値なので、実機で測って置き換えること。'q' で途中停止。
+   ============================================================ */
+
+/* 1 区間：左右の輪を、それぞれ dir（+1 前進 / -1 後退）の向きに target_mm だけ進める。'q' で止めたら 1 を返す */
+static uint8_t RoundTrip_Leg(const char *name, float target_mm, int dir_l, int dir_r)
+{
+    PosCtrl ctrl[2];
+    for (int i = 0; i < 2; i++)
+    {
+        PosCtrl_Init(&ctrl[i], POS_KP * POS_GAIN_SCALE);
+        PosCtrl_SetI(&ctrl[i], POS_KI * POS_GAIN_SCALE, (float)POS_LOOP_MS / 1000.0f, POS_INTEG_MAX);
+        PosCtrl_SetD(&ctrl[i], POS_KD * POS_GAIN_SCALE, (float)POS_LOOP_MS / 1000.0f);
+    }
+    Encoder1_Reset();
+    Encoder2_Reset();
+
+    const int dir[2]    = { dir_l, dir_r };
+    uint8_t   done[2]   = { 0U, 0U };
+    uint8_t   stopped   = 0U;
+    float     dist[2]   = { 0.0f, 0.0f };
+    float     duty[2]   = { 0.0f, 0.0f };
+    uint32_t  t_start   = HAL_GetTick();
+    uint32_t  t_next    = t_start;
+
+    snprintf(g_tx_buf, sizeof(g_tx_buf), "# [%s] target = %ld mm per wheel\r\n", name, (long)target_mm);
+    Serial_Print(g_tx_buf);
+
+    while (!(done[0] && done[1]))
+    {
+        dist[0] = fabsf((float)Encoder1_Get() * MM_PER_COUNT_1);      /* 進んだ距離（向きによらず正） */
+        dist[1] = fabsf((float)Encoder2_Get() * MM_PER_COUNT_2);
+
+        for (int i = 0; i < 2; i++)
+        {
+            float error = target_mm - dist[i];
+            if (done[i] || error <= POS_DEADBAND_MM)
+            {
+                done[i] = 1U;
+                duty[i] = 0.0f;
+                continue;
+            }
+            float out = PosCtrl_Update(&ctrl[i], error);
+            if (out < POS_DUTY_MIN)               out = POS_DUTY_MIN;
+            if (HAL_GetTick() - t_start < POS_KICK_MS && out < POS_KICK_DUTY)
+                out = POS_KICK_DUTY;
+            if (out > POS_DUTY_MAX)               out = POS_DUTY_MAX;
+            duty[i] = out;
+        }
+
+        Motor1_Set((int16_t)(POS_MOTOR1_SIGN * dir[0] * (int)(duty[0] + 0.5f)));
+        Motor2_Set((int16_t)(POS_MOTOR2_SIGN * dir[1] * (int)(duty[1] + 0.5f)));
+
+        snprintf(g_tx_buf, sizeof(g_tx_buf), "%s,%lu,%ld,%ld,%d,%d\r\n", name,
+                 (unsigned long)(HAL_GetTick() - t_start), (long)dist[0], (long)dist[1],
+                 (int)(duty[0] + 0.5f), (int)(duty[1] + 0.5f));
+        Serial_Print(g_tx_buf);
+
+        t_next += POS_LOOP_MS;
+        while ((int32_t)(HAL_GetTick() - t_next) < 0)
+        {
+            if (__HAL_UART_GET_FLAG(&huart2, UART_FLAG_RXNE))
+            {
+                char key = (char)(huart2.Instance->DR & 0xFFU);
+                if (key == 'q' || key == 'Q') { stopped = 1U; break; }
+            }
+        }
+        if (stopped) break;
+    }
+
+    Motor1_Set(0);
+    Motor2_Set(0);
+    HAL_Delay(RT_PAUSE_MS);                 /* 惰性が止まるのを待って、最終距離を測る */
+    dist[0] = fabsf((float)Encoder1_Get() * MM_PER_COUNT_1);
+    dist[1] = fabsf((float)Encoder2_Get() * MM_PER_COUNT_2);
+    snprintf(g_tx_buf, sizeof(g_tx_buf), "# [%s] final L = %ld mm (error %+ld)  R = %ld mm (error %+ld)\r\n", name,
+             (long)dist[0], (long)(dist[0] - target_mm), (long)dist[1], (long)(dist[1] - target_mm));
+    Serial_Print(g_tx_buf);
+    return stopped;
+}
+
+static void Test_RoundTrip(void)
+{
+    const float turn_mm = 3.14159265f * RT_TREAD_MM / 2.0f;     /* 180° 旋回で各輪が進む距離 */
+
+    Serial_Println("\r\n[TEST f] Round trip (go, turn 180 deg in place, come back)");
+    Serial_Println("!! The motors run. Lift the wheels off the ground for the first run. 'q' stops.");
+    snprintf(g_tx_buf, sizeof(g_tx_buf),
+             "Go %ld mm -> turn left 180 deg (each wheel %ld mm, tread %ld mm: provisional) -> go %ld mm.\r\n",
+             (long)RT_DIST_MM, (long)turn_mm, (long)RT_TREAD_MM, (long)RT_DIST_MM);
+    Serial_Print(g_tx_buf);
+    Serial_Println("Press Enter to start, 'q' to cancel...");
+    if (!Serial_WaitEnter()) { Serial_Println("Cancelled."); return; }
+
+    Serial_Println("# leg,t_ms,L_mm,R_mm,L_duty,R_duty");
+    uint8_t stopped = RoundTrip_Leg("GO", RT_DIST_MM, +1, +1);
+    if (!stopped) stopped = RoundTrip_Leg("TURN", turn_mm, -1, +1);     /* 左輪を後退・右輪を前進 → 左回り */
+    if (!stopped) stopped = RoundTrip_Leg("BACK", RT_DIST_MM, +1, +1);
+
+    Motor1_Set(0);
+    Motor2_Set(0);
+    Serial_Println(stopped ? "[TEST f] Stopped by user ('q')."
+                           : "[TEST f] Done. Check the return position and heading.");
+}
+
+#define STATUS_LINE_MS  200U   /* メニュー e の 1 行表示を書き換える間隔 [ms] */
 
 /* 1 行表示（\r で同じ行を書き換えている）を消す。履歴として残す行を出す前に呼ぶ。
  * 1 行表示は 80 桁に収める（超えると折り返し、\r が折り返した行の先頭に戻って、前の行が残る） */
@@ -1202,7 +1314,7 @@ static void Test_PositionControl(void)
 /* ============================================================
    Test 6: 速度制御テスト（Issue #33 / 親 #5）
    目標速度 [mm/s] を入力し、Motor1 + Motor2 をエンコーダで測った速度で PI 制御して、その速度で走らせる。
-   目標速度に達して SPD_HOLD_MS（4 秒）たったら止める。途中で 'q' を押しても止める。
+   目標速度に達しても止めない（SPD_HOLD_MS = 0）。'q' を押すと止まる。SPD_HOLD_MS を 0 以外にすると、達してからその時間で止まる。
    制御器（PI）は speed_controller.c にあり、ここでは偏差を渡して出力を受け取るだけ。
    ============================================================ */
 static void Test_SpeedControl(void)
@@ -1210,8 +1322,8 @@ static void Test_SpeedControl(void)
     Serial_Println("\r\n[TEST 6] Speed control (Motor1 + Motor2, Encoder1 + Encoder2)");
     snprintf(g_tx_buf, sizeof(g_tx_buf),
              "Enter target speed [mm/s] (1-%d) then Enter, 'q' to cancel.\r\n"
-             "Stops %d s after reaching the target speed (within +/-%d%%), or when 'q' is pressed.\r\n",
-             SPD_TARGET_MAX_MMPS, (int)(SPD_HOLD_MS / 1000U), (int)(SPD_BAND_RATIO * 100.0f));
+             "Keeps running after reaching the target speed (within +/-%d%%). Stops when 'q' is pressed.\r\n",
+             SPD_TARGET_MAX_MMPS, (int)(SPD_BAND_RATIO * 100.0f));
     Serial_Print(g_tx_buf);
     Serial_Print("Target [mm/s] > ");
 
@@ -1328,7 +1440,7 @@ static void Test_SpeedControl(void)
             sum_speed[0] += speed[0];
             sum_speed[1] += speed[1];
             sum_n++;
-            if (now - t_reached >= SPD_HOLD_MS) break;
+            if (SPD_HOLD_MS != 0U && now - t_reached >= SPD_HOLD_MS) break;   /* SPD_HOLD_MS = 0 なら止めない（'q' で止める） */
         }
 
         /* 速度 PI 制御：偏差 → 操作量 [%] */
