@@ -4,7 +4,7 @@
 #include "minitest.h"
 #include "target_estimator.h"
 
-static const float SENSOR_X[US_SENSOR_NUM] = { -130.0f, -50.0f, 50.0f, 130.0f };
+static const float SENSOR_X[US_SENSOR_NUM] = { 130.0f, 50.0f, -50.0f, -130.0f };
 
 /* 点 (X, Y) にいる対象から、各センサまでの距離を求める（センサは y = 0 の線上） */
 static void dist_to(float X, float Y, float d[US_SENSOR_NUM])

@@ -159,8 +159,14 @@ uint8_t FollowService_Step(uint32_t now)
     Motor1_Set(0);
     Motor2_Set(0);
     reset_control();
-    (void)Notify_Display(s_st.display_mode);
-    s_drawn_mode = (int)s_st.display_mode;
+    int to_follow   = (s_st.display_mode == DISP_FOLLOW || s_st.display_mode == DISP_FOLLOW_OBSTACLE);
+    int from_follow = (s_drawn_mode == (int)DISP_FOLLOW || s_drawn_mode == (int)DISP_FOLLOW_OBSTACLE);
+    if (to_follow && !from_follow) {
+      Lcd_Init();                                /* モータ電源 ON の直後に液晶が誤動作して FOLLOW が出ないことがあるため、停止中・見失い・緊急停止から追従に入るとき初期化し直す（約 0.4 秒） */
+    }
+    if (Notify_Display(s_st.display_mode)) {
+      s_drawn_mode = (int)s_st.display_mode;     /* SPI が失敗したら描画済みにせず、次の周期でやり直す */
+    }
     uint32_t after = HAL_GetTick();
     s_t_prev = after;                          /* 止まっていた時間を dt に入れない */
     s_t_us   = after;                          /* 超音波の発火が遅れた分を、連続で取り戻さない */
